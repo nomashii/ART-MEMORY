@@ -1689,6 +1689,73 @@ if (
     return;
 }
 
+
+// キャラクターを検索
+if (
+    (commandText.includes('キャラクター') ||
+        commandText.includes('キャラ')) &&
+    (commandText.includes('検索') ||
+        commandText.includes('探して') ||
+        commandText.includes('探す'))
+) {
+    try {
+        const nameMatch = commandText.match(
+            /[「『“"](.+?)[」』”"]/
+        );
+
+        if (!nameMatch) {
+            await message.reply(
+                '検索したいキャラクター名を「」で囲んで教えてくださいね！'
+            );
+            return;
+        }
+
+        const name = nameMatch[1].trim();
+        const matches = await findCharacters(name);
+
+        if (matches.length === 0) {
+            await message.reply(
+                `「${name}」というキャラクターは見つかりませんでした……。\n` +
+                '名前や別名を確認してみてくださいね。'
+            );
+            return;
+        }
+
+        const displayList = [];
+
+        for (const [index, character] of matches.entries()) {
+            const works = await getRelatedWorksByCharacter(
+                character.id
+            );
+
+            const aliases = character.aliases?.length
+                ? character.aliases.join('、')
+                : 'なし';
+
+            displayList.push(
+                `${index + 1}. **${character.name}**\n` +
+                `   別名：${aliases}\n` +
+                `   元ネタ：${works.map(work => work.name).join('、') || '未設定'}`
+            );
+        }
+
+        await message.reply(
+            `🔎 **「${name}」のキャラクター検索結果**\n\n` +
+            `${displayList.join('\n\n')}\n\n` +
+            `見つかったキャラクター：${matches.length}件\n` +
+            '詳しく知りたい場合は「キャラクター『名前』の詳細を見せて」と聞いてくださいね！'
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply(
+            'キャラクターの検索に失敗しました……。'
+        );
+    }
+
+    return;
+}
+
 // 元ネタの詳細を表示
 if (
     commandText.includes('詳細') &&

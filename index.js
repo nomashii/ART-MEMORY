@@ -25,6 +25,7 @@ const titleEdits = new Map();
 const descriptionEdits = new Map();
 const authorEdits = new Map();
 const characterRegistrations = new Map();
+const characterDetailSelections = new Map();
 
 // 名前の表記揺れを整える
 const normalizeName = (name) => {
@@ -586,6 +587,35 @@ const getCharacterDetails = async (characterId) => {
         artworks: artworks,
         artworkCount: artworks.length
     };
+};
+
+// キャラクター詳細の表示文を作る
+const formatCharacterDetailMessage = (details) => {
+    const aliases = details.aliases.length
+        ? details.aliases.join('、')
+        : 'なし';
+
+    const relatedWorkNames = details.relatedWorks.length
+        ? details.relatedWorks.map(work => work.name).join('、')
+        : '未設定';
+
+    const artworkTitles = details.artworks
+        .slice(0, 10)
+        .map(artwork => `・${artwork.title}`)
+        .join('\n');
+
+    return (
+        `👤 **キャラクターの詳細**\n\n` +
+        `**名前：** ${details.name}\n` +
+        `**別名：** ${aliases}\n` +
+        `**元ネタ：** ${relatedWorkNames}\n` +
+        `**関連作品数：** ${details.artworkCount}件\n` +
+        (artworkTitles ? `**関連作品：**\n${artworkTitles}\n` : '') +
+        (details.artworkCount > 10
+            ? '※関連作品は先頭10件を表示しています。\n'
+            : '') +
+        `**登録ID：** ${details.character.id}`
+    );
 };
 
 // 元ネタが作品で使用されているか確認する
@@ -1245,6 +1275,59 @@ await message.reply(
 return;
 }
 
+    // キャラクター詳細の候補選択待ち
+    const characterDetailSelection =
+        characterDetailSelections.get(userId);
+
+    if (characterDetailSelection) {
+        const answer = message.content.trim();
+
+        if (answer === 'キャンセル' || answer === 'やめる') {
+            characterDetailSelections.delete(userId);
+            await message.reply('分かりました！キャンセルしますね。');
+            return;
+        }
+
+        if (/^\d+$/.test(answer)) {
+            const selectedNumber = Number(answer);
+
+            if (
+                selectedNumber < 1 ||
+                selectedNumber >
+                    characterDetailSelection.candidates.length
+            ) {
+                await message.reply(
+                    `候補は1〜${characterDetailSelection.candidates.length}番です。` +
+                    '番号で選んでくださいね！'
+                );
+                return;
+            }
+
+            const selectedCharacter =
+                characterDetailSelection
+                    .candidates[selectedNumber - 1];
+
+            characterDetailSelections.delete(userId);
+
+            try {
+                const details = await getCharacterDetails(
+                    selectedCharacter.id
+                );
+
+                await message.reply(
+                    formatCharacterDetailMessage(details)
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply(
+                    'キャラクターの詳細取得に失敗しました……。'
+                );
+            }
+
+            return;
+        }
+    }
+
     // 志乃への呼びかけを認識
     const shinoPattern = /^(琴真\s*志乃|志乃|シノ|しの)(?:さん|ちゃん|様)?[、,\s　!！:：]/;
     let commandText = message.content;
@@ -1526,6 +1609,81 @@ if (
     } catch (error) {
         console.error(error);
         await message.reply('別名の追加に失敗しました！');
+    }
+
+    return;
+}
+
+// キャラクターの詳細を表示
+if (
+    (commandText.includes('キャラクター') ||
+        commandText.includes('キャラ')) &&
+    commandText.includes('詳細')
+) {
+    try {
+        const nameMatch = commandText.match(
+            /[「『“"](.+?)[」』”"]/
+        );
+
+        if (!nameMatch) {
+            await message.reply(
+                '詳細を確認したいキャラクター名を「」で囲んで教えてくださいね！'
+            );
+            return;
+        }
+
+        const name = nameMatch[1].trim();
+        const matches = await findCharacters(name);
+
+        if (matches.length === 0) {
+            await message.reply(
+                `「${name}」というキャラクターは見つかりませんでした……。\n` +
+                '名前や別名を確認してみてくださいね。'
+            );
+            return;
+        }
+
+        if (matches.length > 1) {
+            const candidates = [];
+
+            for (const [index, character] of matches.entries()) {
+                const works = await getRelatedWorksByCharacter(
+                    character.id
+                );
+
+                candidates.push(
+                    `${index + 1}. **${character.name}**\n` +
+                    `   元ネタ：${works.map(work => work.name).join('、') || '未設定'}`
+                );
+            }
+
+            characterDetailSelections.set(userId, {
+                candidates: matches.map(character => ({
+                    id: character.id,
+                    name: character.name
+                }))
+            });
+
+            await message.reply(
+                `「${name}」という名前のキャラクターが複数見つかりました！\n\n` +
+                `${candidates.join('\n\n')}\n\n` +
+                'どのキャラクターか、番号で選んでくださいね！\n' +
+                '（やめる場合は「キャンセル」と送ってください）'
+            );
+            return;
+        }
+
+        const details = await getCharacterDetails(matches[0].id);
+
+        await message.reply(
+            formatCharacterDetailMessage(details)
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply(
+            'キャラクターの詳細取得に失敗しました……。'
+        );
     }
 
     return;

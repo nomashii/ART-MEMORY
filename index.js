@@ -1,0 +1,3399 @@
+
+require('dotenv').config();
+
+const {
+    Client,
+    GatewayIntentBits,
+    ActionRowBuilder,
+    StringSelectMenuBuilder
+} = require('discord.js');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+
+// 保存先
+const DATA_FILE = path.join(__dirname, 'data', 'artworks.json');
+const RELATED_WORKS_FILE = path.join(__dirname, 'data', 'relatedWorks.json');
+const CHARACTERS_FILE = path.join(__dirname, 'data', 'characters.json');
+const UPLOAD_DIR = path.join(__dirname, 'uploads');
+const FAVORITES_FILE = path.join(__dirname, 'data', 'favorites.json');
+const COMMENTS_FILE = path.join(__dirname, 'data', 'comments.json');
+
+// 登録途中のユーザーを管理
+const registrations = new Map();
+const titleEdits = new Map();
+const descriptionEdits = new Map();
+const authorEdits = new Map();
+const characterRegistrations = new Map();
+
+// 名前の表記揺れを整える
+const normalizeName = (name) => {
+    return name
+        .normalize('NFKC')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+};
+
+// 元ネタ一覧を読み込む
+const loadRelatedWorks = async () => {
+    try {
+        const data = await fs.readFile(RELATED_WORKS_FILE, 'utf8');
+        return JSON.parse(data);
+    } catch (error) {
+        if (error.code === 'ENOENT') {
+            return [];
+        }
+
+        throw error;
+    }
+};
+
+// 元ネタ一覧を保存する
+const saveRelatedWorks = async (relatedWorks) => {
+    await fs.mkdir(path.dirname(RELATED_WORKS_FILE), {
+        recursive: true
+    });
+
+    await fs.writeFile(
+        RELATED_WORKS_FILE,
+        JSON.stringify(relatedWorks, null, 2),
+        'utf8'
+    );
+};
+
+// キャラクター一覧を読み込む
+const loadCharacters = async () => {
+    try {
+        const data = await fs.readFile(CHARACTERS_FILE, 'utf8');
+        return JSON.parse(data);
+    } catch (error) {
+        if (error.code === 'ENOENT') {
+            return [];
+        }
+
+        throw error;
+    }
+};
+
+// キャラクター一覧を保存する
+const saveCharacters = async (characters) => {
+    await fs.mkdir(path.dirname(CHARACTERS_FILE), {
+        recursive: true
+    });
+
+    await fs.writeFile(
+        CHARACTERS_FILE,
+        JSON.stringify(characters, null, 2),
+        'utf8'
+    );
+};
+
+// 登録済みの元ネタを名前・別名から検索する
+const findRelatedWorks = async (name) => {
+    const relatedWorks = await loadRelatedWorks();
+    const normalizedInput = normalizeName(name);
+
+    return relatedWorks.filter(relatedWork => {
+        const names = [
+            relatedWork.name,
+            ...(relatedWork.aliases || [])
+        ];
+
+        return names.some(
+            savedName => normalizeName(savedName) === normalizedInput
+        );
+    });
+};
+
+// 登録済みのキャラクターを名前・別名から検索する
+const findCharacters = async (name) => {
+    const characters = await loadCharacters();
+    const normalizedInput = normalizeName(name);
+
+    return characters.filter(character => {
+        const names = [
+            character.name,
+            ...(character.aliases || [])
+        ];
+
+        return names.some(
+            savedName => normalizeName(savedName) === normalizedInput
+        );
+    });
+};
+
+// 新しい元ネタを登録する
+const createRelatedWork = async (name) => {
+    const normalizedName = normalizeName(name);
+
+    if (!normalizedName) {
+        throw new Error('元ネタ名が空です。');
+    }
+
+    const matches = await findRelatedWorks(name);
+
+    if (matches.length > 0) {
+        return {
+            created: false,
+            matches: matches
+        };
+    }
+
+    const relatedWorks = await loadRelatedWorks();
+
+    const newRelatedWork = {
+        id: randomUUID(),
+        name: name.trim().normalize('NFKC').replace(/\s+/g, ' '),
+        aliases: [],
+        createdAt: new Date().toISOString()
+    };
+
+    relatedWorks.push(newRelatedWork);
+
+    await saveRelatedWorks(relatedWorks);
+
+    return {
+        created: true,
+        relatedWork: newRelatedWork
+    };
+};
+
+// 新しいキャラクターを登録する
+const createCharacter = async (name, relatedWorkIds = []) => {
+    const normalizedName = normalizeName(name);
+
+    if (!normalizedName) {
+        throw new Error('キャラクター名が空です。');
+    }
+
+    // 関連付ける元ネタが実在するか確認
+    const relatedWorks = await loadRelatedWorks();
+
+    for (const relatedWorkId of relatedWorkIds) {
+        const exists = relatedWorks.some(
+            relatedWork => relatedWork.id === relatedWorkId
+        );
+
+        if (!exists) {
+            throw new Error('関連付ける元ネタが見つかりません。');
+        }
+    }
+
+    // 同名・同別名のキャラクターを検索
+    const matches = await findCharacters(name);
+
+    // 既存キャラクターと元ネタが重複していないか確認
+    const conflictingMatches = matches.filter(character => {
+        const existingIds = character.relatedWorkIds || [];
+
+        // 元ネタが未指定なら安全のため登録を保留
+        if (relatedWorkIds.length === 0 || existingIds.length === 0) {
+            return true;
+        }
+
+        return relatedWorkIds.some(
+            id => existingIds.includes(id)
+        );
+    });
+
+    if (conflictingMatches.length > 0) {
+        return {
+            created: false,
+            matches: conflictingMatches
+        };
+    }
+
+    const characters = await loadCharacters();
+
+    const newCharacter = {
+        id: randomUUID(),
+        name: name
+            .normalize('NFKC')
+            .trim()
+            .replace(/\s+/g, ' '),
+        aliases: [],
+        relatedWorkIds: [...relatedWorkIds],
+        createdAt: new Date().toISOString()
+    };
+
+    characters.push(newCharacter);
+
+    await saveCharacters(characters);
+
+    return {
+        created: true,
+        character: newCharacter
+    };
+};
+
+// 元ネタに別名を追加する
+const addRelatedWorkAlias = async (relatedWorkId, alias) => {
+    const relatedWorks = await loadRelatedWorks();
+
+    const target = relatedWorks.find(
+        relatedWork => relatedWork.id === relatedWorkId
+    );
+
+    if (!target) {
+        throw new Error('対象の元ネタが見つかりません。');
+    }
+
+    const normalizedAlias = normalizeName(alias);
+
+    if (!normalizedAlias) {
+        throw new Error('別名が空です。');
+    }
+
+    const existing = await findRelatedWorks(alias);
+
+    if (existing.length > 0) {
+        return {
+            added: false,
+            matches: existing
+        };
+    }
+
+    target.aliases = target.aliases || [];
+
+    target.aliases.push(
+        alias.trim().normalize('NFKC').replace(/\s+/g, ' ')
+    );
+
+    await saveRelatedWorks(relatedWorks);
+
+    return {
+        added: true,
+        relatedWork: target
+    };
+};
+
+// キャラクターに別名を追加する
+const addCharacterAlias = async (characterId, alias) => {
+    const characters = await loadCharacters();
+
+    const target = characters.find(
+        character => character.id === characterId
+    );
+
+    if (!target) {
+        throw new Error('対象のキャラクターが見つかりません。');
+    }
+
+    const normalizedAlias = normalizeName(alias);
+
+    if (!normalizedAlias) {
+        throw new Error('別名が空です。');
+    }
+
+    const existing = await findCharacters(alias);
+
+    if (existing.length > 0) {
+        return {
+            added: false,
+            matches: existing
+        };
+    }
+
+    target.aliases = target.aliases || [];
+
+    target.aliases.push(
+        alias.trim().normalize('NFKC').replace(/\s+/g, ' ')
+    );
+
+    await saveCharacters(characters);
+
+    return {
+        added: true,
+        character: target
+    };
+};
+
+// 元ネタ一覧を取得する
+const getRelatedWorkList = async () => {
+    const relatedWorks = await loadRelatedWorks();
+
+    return relatedWorks.sort((a, b) =>
+        a.name.localeCompare(b.name, 'ja')
+    );
+};
+
+// キャラクター一覧を取得する
+const getCharacterList = async () => {
+    const characters = await loadCharacters();
+
+    return characters.sort((a, b) =>
+        a.name.localeCompare(b.name, 'ja')
+    );
+};
+
+// キャラクターの登録数を取得する
+const getCharacterCount = async () => {
+    const characters = await loadCharacters();
+
+    return characters.length;
+};
+
+// 元ネタに関連付けられたキャラクターを取得する
+const getCharactersByRelatedWork = async (relatedWorkId) => {
+    const relatedWork = await getRelatedWorkById(relatedWorkId);
+
+    if (!relatedWork) {
+        throw new Error('元ネタが見つかりません。');
+    }
+
+    const characters = await loadCharacters();
+
+    return characters.filter(character =>
+        (character.relatedWorkIds || []).includes(relatedWorkId)
+    );
+};
+
+// IDから元ネタを取得する
+const getRelatedWorkById = async (id) => {
+    const relatedWorks = await loadRelatedWorks();
+
+    return relatedWorks.find(
+        relatedWork => relatedWork.id === id
+    ) || null;
+};
+
+// IDからキャラクターを取得する
+const getCharacterById = async (id) => {
+    const characters = await loadCharacters();
+
+    return characters.find(
+        character => character.id === id
+    ) || null;
+};
+
+// 作品に元ネタを関連付ける
+const addRelatedWorkToArtwork = async (artworkId, relatedWorkId) => {
+    const relatedWork = await getRelatedWorkById(relatedWorkId);
+
+    if (!relatedWork) {
+        throw new Error('元ネタが見つかりません。');
+    }
+
+    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const artworks = JSON.parse(data);
+
+    const artwork = artworks.find(
+        item => item.id === artworkId
+    );
+
+    if (!artwork) {
+        throw new Error('作品が見つかりません。');
+    }
+
+    artwork.relatedWorkIds = artwork.relatedWorkIds || [];
+
+    if (artwork.relatedWorkIds.includes(relatedWorkId)) {
+        return {
+            added: false,
+            artwork: artwork,
+            relatedWork: relatedWork
+        };
+    }
+
+    artwork.relatedWorkIds.push(relatedWorkId);
+
+    await fs.writeFile(
+        DATA_FILE,
+        JSON.stringify(artworks, null, 2),
+        'utf8'
+    );
+
+    return {
+        added: true,
+        artwork: artwork,
+        relatedWork: relatedWork
+    };
+};
+
+// 作品にキャラクターを関連付ける
+const addCharacterToArtwork = async (artworkId, characterId) => {
+    const character = await getCharacterById(characterId);
+
+    if (!character) {
+        throw new Error('キャラクターが見つかりません。');
+    }
+
+    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const artworks = JSON.parse(data);
+
+    const artwork = artworks.find(
+        item => item.id === artworkId
+    );
+
+    if (!artwork) {
+        throw new Error('作品が見つかりません。');
+    }
+
+    artwork.characterIds = artwork.characterIds || [];
+
+    if (artwork.characterIds.includes(characterId)) {
+        return {
+            added: false,
+            artwork: artwork,
+            character: character
+        };
+    }
+
+    artwork.characterIds.push(characterId);
+
+    await fs.writeFile(
+        DATA_FILE,
+        JSON.stringify(artworks, null, 2),
+        'utf8'
+    );
+
+    return {
+        added: true,
+        artwork: artwork,
+        character: character
+    };
+};
+
+// キャラクターに元ネタを関連付ける
+const addRelatedWorkToCharacter = async (characterId, relatedWorkId) => {
+    const relatedWork = await getRelatedWorkById(relatedWorkId);
+
+    if (!relatedWork) {
+        throw new Error('元ネタが見つかりません。');
+    }
+
+    const characters = await loadCharacters();
+
+    const character = characters.find(
+        item => item.id === characterId
+    );
+
+    if (!character) {
+        throw new Error('キャラクターが見つかりません。');
+    }
+
+    character.relatedWorkIds = character.relatedWorkIds || [];
+
+    if (character.relatedWorkIds.includes(relatedWorkId)) {
+        return {
+            added: false,
+            character: character,
+            relatedWork: relatedWork
+        };
+    }
+
+    character.relatedWorkIds.push(relatedWorkId);
+
+    await saveCharacters(characters);
+
+    return {
+        added: true,
+        character: character,
+        relatedWork: relatedWork
+    };
+};
+
+// キャラクターに関連付けられた元ネタを取得する
+const getRelatedWorksByCharacter = async (characterId) => {
+    const characters = await loadCharacters();
+
+    const character = characters.find(
+        item => item.id === characterId
+    );
+
+    if (!character) {
+        throw new Error('キャラクターが見つかりません。');
+    }
+
+    const relatedWorks = await loadRelatedWorks();
+
+    return relatedWorks.filter(relatedWork =>
+        (character.relatedWorkIds || []).includes(relatedWork.id)
+    );
+};
+
+// 元ネタに関連付けられた作品を取得する
+const getArtworksByRelatedWork = async (relatedWorkId) => {
+    const relatedWork = await getRelatedWorkById(relatedWorkId);
+
+    if (!relatedWork) {
+        throw new Error('元ネタが見つかりません。');
+    }
+
+    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const artworks = JSON.parse(data);
+
+    return artworks.filter(artwork =>
+        (artwork.relatedWorkIds || []).includes(relatedWorkId)
+    );
+};
+
+// キャラクターに関連付けられた作品を取得する
+const getArtworksByCharacter = async (characterId) => {
+    const character = await getCharacterById(characterId);
+
+    if (!character) {
+        throw new Error('キャラクターが見つかりません。');
+    }
+
+    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const artworks = JSON.parse(data);
+
+    return artworks.filter(artwork =>
+        (artwork.characterIds || []).includes(characterId)
+    );
+};
+
+// 作品に関連付けられた元ネタを取得する
+const getRelatedWorksByArtwork = async (artworkId) => {
+    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const artworks = JSON.parse(data);
+
+    const artwork = artworks.find(
+        item => item.id === artworkId
+    );
+
+    if (!artwork) {
+        throw new Error('作品が見つかりません。');
+    }
+
+    const relatedWorks = await loadRelatedWorks();
+
+    return relatedWorks.filter(relatedWork =>
+        (artwork.relatedWorkIds || []).includes(relatedWork.id)
+    );
+};
+
+// キャラクターの詳細情報を取得する
+const getCharacterDetails = async (characterId) => {
+    const character = await getCharacterById(characterId);
+
+    if (!character) {
+        throw new Error('キャラクターが見つかりません。');
+    }
+
+    const relatedWorks = await getRelatedWorksByCharacter(characterId);
+
+    const artworks = await getArtworksByCharacter(characterId);
+
+    return {
+        character: character,
+        name: character.name,
+        aliases: character.aliases || [],
+        relatedWorks: relatedWorks,
+        relatedWorkCount: relatedWorks.length,
+        artworks: artworks,
+        artworkCount: artworks.length
+    };
+};
+
+// 元ネタが作品で使用されているか確認する
+const checkRelatedWorkUsage = async (relatedWorkId) => {
+    const relatedWork = await getRelatedWorkById(relatedWorkId);
+
+    if (!relatedWork) {
+        throw new Error('元ネタが見つかりません。');
+    }
+
+    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const artworks = JSON.parse(data);
+
+    const relatedArtworks = artworks.filter(artwork =>
+        (artwork.relatedWorkIds || []).includes(relatedWorkId)
+    );
+
+    return {
+        relatedWork: relatedWork,
+        count: relatedArtworks.length,
+        artworks: relatedArtworks
+    };
+};
+
+// 元ネタの登録数を取得する
+const getRelatedWorkCount = async () => {
+    const relatedWorks = await loadRelatedWorks();
+
+    return relatedWorks.length;
+};
+
+// キャラクターが作品で使用されているか確認する
+const checkCharacterUsage = async (characterId) => {
+    const character = await getCharacterById(characterId);
+
+    if (!character) {
+        throw new Error('キャラクターが見つかりません。');
+    }
+
+    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const artworks = JSON.parse(data);
+
+    const relatedArtworks = artworks.filter(artwork =>
+        (artwork.characterIds || []).includes(characterId)
+    );
+
+    return {
+        character: character,
+        count: relatedArtworks.length,
+        artworks: relatedArtworks
+    };
+};
+
+// 元ネタの正式名称を変更する
+const renameRelatedWork = async (relatedWorkId, newName) => {
+    const relatedWorks = await loadRelatedWorks();
+
+    const target = relatedWorks.find(
+        relatedWork => relatedWork.id === relatedWorkId
+    );
+
+    if (!target) {
+        throw new Error('元ネタが見つかりません。');
+    }
+
+    const normalizedName = normalizeName(newName);
+
+    if (!normalizedName) {
+        throw new Error('新しい元ネタ名が空です。');
+    }
+
+    const matches = await findRelatedWorks(newName);
+
+    const otherMatches = matches.filter(
+        relatedWork => relatedWork.id !== relatedWorkId
+    );
+
+    if (otherMatches.length > 0) {
+        return {
+            renamed: false,
+            matches: otherMatches
+        };
+    }
+
+    const formattedName = newName
+        .normalize('NFKC')
+        .trim()
+        .replace(/\s+/g, ' ');
+
+    if (normalizeName(target.name) === normalizedName) {
+        return {
+            renamed: false,
+            unchanged: true,
+            relatedWork: target
+        };
+    }
+
+    target.name = formattedName;
+
+    // 新しい正式名称が自分の別名にも登録されていた場合は整理する
+    target.aliases = (target.aliases || []).filter(
+        alias => normalizeName(alias) !== normalizedName
+    );
+
+    await saveRelatedWorks(relatedWorks);
+
+    return {
+        renamed: true,
+        relatedWork: target
+    };
+};
+
+// キャラクターの正式名称を変更する
+const renameCharacter = async (characterId, newName) => {
+    const characters = await loadCharacters();
+
+    const target = characters.find(
+        character => character.id === characterId
+    );
+
+    if (!target) {
+        throw new Error('キャラクターが見つかりません。');
+    }
+
+    const normalizedName = normalizeName(newName);
+
+    if (!normalizedName) {
+        throw new Error('新しいキャラクター名が空です。');
+    }
+
+    const matches = await findCharacters(newName);
+
+    const otherMatches = matches.filter(
+        character => character.id !== characterId
+    );
+
+    if (otherMatches.length > 0) {
+        return {
+            renamed: false,
+            matches: otherMatches
+        };
+    }
+
+    const formattedName = newName
+        .normalize('NFKC')
+        .trim()
+        .replace(/\s+/g, ' ');
+
+    if (normalizeName(target.name) === normalizedName) {
+        return {
+            renamed: false,
+            unchanged: true,
+            character: target
+        };
+    }
+
+    target.name = formattedName;
+
+    // 新しい正式名称が自分の別名にも登録されていた場合は整理する
+    target.aliases = (target.aliases || []).filter(
+        alias => normalizeName(alias) !== normalizedName
+    );
+
+    await saveCharacters(characters);
+
+    return {
+        renamed: true,
+        character: target
+    };
+};
+
+// 元ネタの別名を削除する
+const removeRelatedWorkAlias = async (relatedWorkId, alias) => {
+    const relatedWorks = await loadRelatedWorks();
+
+    const target = relatedWorks.find(
+        relatedWork => relatedWork.id === relatedWorkId
+    );
+
+    if (!target) {
+        throw new Error('元ネタが見つかりません。');
+    }
+
+    const normalizedAlias = normalizeName(alias);
+
+    if (!normalizedAlias) {
+        throw new Error('削除する別名が空です。');
+    }
+
+    target.aliases = target.aliases || [];
+
+    const aliasIndex = target.aliases.findIndex(
+        savedAlias => normalizeName(savedAlias) === normalizedAlias
+    );
+
+    if (aliasIndex === -1) {
+        return {
+            removed: false,
+            relatedWork: target
+        };
+    }
+
+    const removedAlias = target.aliases.splice(aliasIndex, 1)[0];
+
+    await saveRelatedWorks(relatedWorks);
+
+    return {
+        removed: true,
+        removedAlias: removedAlias,
+        relatedWork: target
+    };
+};
+
+// キャラクターの別名を削除する
+const removeCharacterAlias = async (characterId, alias) => {
+    const characters = await loadCharacters();
+
+    const target = characters.find(
+        character => character.id === characterId
+    );
+
+    if (!target) {
+        throw new Error('キャラクターが見つかりません。');
+    }
+
+    const normalizedAlias = normalizeName(alias);
+
+    if (!normalizedAlias) {
+        throw new Error('削除する別名が空です。');
+    }
+
+    target.aliases = target.aliases || [];
+
+    const aliasIndex = target.aliases.findIndex(
+        savedAlias => normalizeName(savedAlias) === normalizedAlias
+    );
+
+    if (aliasIndex === -1) {
+        return {
+            removed: false,
+            character: target
+        };
+    }
+
+    const removedAlias = target.aliases.splice(aliasIndex, 1)[0];
+
+    await saveCharacters(characters);
+
+    return {
+        removed: true,
+        removedAlias: removedAlias,
+        character: target
+    };
+};
+
+// 元ネタを削除する
+const deleteRelatedWork = async (relatedWorkId) => {
+    const usage = await checkRelatedWorkUsage(relatedWorkId);
+
+    if (usage.count > 0) {
+        return {
+            deleted: false,
+            reason: 'in_use',
+            count: usage.count,
+            artworks: usage.artworks
+        };
+    }
+
+    const relatedWorks = await loadRelatedWorks();
+
+    const targetIndex = relatedWorks.findIndex(
+        relatedWork => relatedWork.id === relatedWorkId
+    );
+
+    if (targetIndex === -1) {
+        throw new Error('元ネタが見つかりません。');
+    }
+
+    const deletedRelatedWork = relatedWorks.splice(targetIndex, 1)[0];
+
+    await saveRelatedWorks(relatedWorks);
+
+    return {
+        deleted: true,
+        relatedWork: deletedRelatedWork
+    };
+};
+
+// キャラクターを削除する
+const deleteCharacter = async (characterId) => {
+    const usage = await checkCharacterUsage(characterId);
+
+    if (usage.count > 0) {
+        return {
+            deleted: false,
+            reason: 'in_use',
+            count: usage.count,
+            artworks: usage.artworks
+        };
+    }
+
+    const characters = await loadCharacters();
+
+    const targetIndex = characters.findIndex(
+        character => character.id === characterId
+    );
+
+    if (targetIndex === -1) {
+        throw new Error('キャラクターが見つかりません。');
+    }
+
+    const deletedCharacter = characters.splice(targetIndex, 1)[0];
+
+    await saveCharacters(characters);
+
+    return {
+        deleted: true,
+        character: deletedCharacter
+    };
+};
+
+// 作品と元ネタの関連付けを解除する
+const removeRelatedWorkFromArtwork = async (artworkId, relatedWorkId) => {
+    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const artworks = JSON.parse(data);
+
+    const artwork = artworks.find(
+        item => item.id === artworkId
+    );
+
+    if (!artwork) {
+        throw new Error('作品が見つかりません。');
+    }
+
+    const relatedWork = await getRelatedWorkById(relatedWorkId);
+
+    if (!relatedWork) {
+        throw new Error('元ネタが見つかりません。');
+    }
+
+    artwork.relatedWorkIds = artwork.relatedWorkIds || [];
+
+    const index = artwork.relatedWorkIds.indexOf(relatedWorkId);
+
+    if (index === -1) {
+        return {
+            removed: false,
+            artwork: artwork,
+            relatedWork: relatedWork
+        };
+    }
+
+    artwork.relatedWorkIds.splice(index, 1);
+
+    await fs.writeFile(
+        DATA_FILE,
+        JSON.stringify(artworks, null, 2),
+        'utf8'
+    );
+
+    return {
+        removed: true,
+        artwork: artwork,
+        relatedWork: relatedWork
+    };
+};
+
+// 作品とキャラクターの関連付けを解除する
+const removeCharacterFromArtwork = async (artworkId, characterId) => {
+    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const artworks = JSON.parse(data);
+
+    const artwork = artworks.find(
+        item => item.id === artworkId
+    );
+
+    if (!artwork) {
+        throw new Error('作品が見つかりません。');
+    }
+
+    const character = await getCharacterById(characterId);
+
+    if (!character) {
+        throw new Error('キャラクターが見つかりません。');
+    }
+
+    artwork.characterIds = artwork.characterIds || [];
+
+    const index = artwork.characterIds.indexOf(characterId);
+
+    if (index === -1) {
+        return {
+            removed: false,
+            artwork: artwork,
+            character: character
+        };
+    }
+
+    artwork.characterIds.splice(index, 1);
+
+    await fs.writeFile(
+        DATA_FILE,
+        JSON.stringify(artworks, null, 2),
+        'utf8'
+    );
+
+    return {
+        removed: true,
+        artwork: artwork,
+        character: character
+    };
+};
+
+// 作者一覧を取得する
+const getAuthors = async () => {
+    try {
+        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const artworks = JSON.parse(data);
+
+        return [...new Set(
+            artworks
+                .map(artwork => artwork.author)
+                .filter(author => author)
+        )];
+    } catch (error) {
+        if (error.code === 'ENOENT') {
+            return [];
+        }
+
+        throw error;
+    }
+};
+
+// 作者選択メニューを作成する
+const createAuthorMenu = (userId, authors) => {
+    const options = [
+        {
+            label: '自分',
+            description: '登録者本人を作者にする',
+            value: 'self'
+        },
+        ...authors.slice(0, 23).map((author, index) => ({
+            label: author.slice(0, 100),
+            description: '登録済みの作者',
+            value: `author_${index}`
+        })),
+        {
+            label: '新しい作者',
+            description: '新しい作者名を入力する',
+            value: 'new'
+        }
+    ];
+
+    const menu = new StringSelectMenuBuilder()
+        .setCustomId(`author_select_${userId}`)
+        .setPlaceholder('作品の作者を選択してください')
+        .addOptions(options);
+
+    return new ActionRowBuilder().addComponents(menu);
+};
+
+// Discord接続
+const client = new Client({
+    intents: [
+        GatewayIntentBits.Guilds,
+        GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.MessageContent
+    ]
+});
+
+// 起動時
+client.once('clientReady', () => {
+    console.log('================================');
+    console.log(' ART MEMORY BOT');
+    console.log(` ログイン成功！: ${client.user.tag}`);
+    console.log('================================');
+});
+
+// メッセージを受け取ったとき
+client.on('messageCreate', async (message) => {
+
+    if (message.author.bot) return;
+
+    console.log('受信したメッセージ:', message.content);
+
+    const userId = message.author.id;
+
+    // キャラクター登録の元ネタ入力待ち
+const characterRegistration = characterRegistrations.get(userId);
+
+if (characterRegistration) {
+
+        // 既存キャラクターの選択待ち
+    if (characterRegistration.step === 'selectCharacter') {
+        const answer = message.content.trim();
+
+        // 別人として新規登録する場合
+        if (
+            answer === '別人として登録' ||
+            answer === '別人'
+        ) {
+            const result = await createCharacter(
+                characterRegistration.name,
+                [characterRegistration.relatedWorkId]
+            );
+
+            if (!result.created) {
+                await message.reply(
+                    'この元ネタには同じ名前のキャラクターが既に登録されています。\n' +
+                    '既存の候補から選択してくださいね。'
+                );
+                return;
+            }
+
+            characterRegistrations.delete(userId);
+
+            await message.reply(
+                `別のキャラクターとして登録しました！\n\n` +
+                `👤 名前：${result.character.name}\n` +
+                `🆔 ID：${result.character.id}`
+            );
+
+            return;
+        }
+
+        // 番号で既存キャラクターを選択
+        const selectedNumber = Number(answer);
+
+        if (
+            !Number.isInteger(selectedNumber) ||
+            selectedNumber < 1 ||
+            selectedNumber > characterRegistration.candidates.length
+        ) {
+            await message.reply(
+                '候補の番号、または「別人として登録」と返信してくださいね！'
+            );
+            return;
+        }
+
+        const selectedCharacter =
+            characterRegistration.candidates[selectedNumber - 1];
+
+        const result = await addRelatedWorkToCharacter(
+            selectedCharacter.id,
+            characterRegistration.relatedWorkId
+        );
+
+        characterRegistrations.delete(userId);
+
+        if (!result.added) {
+            await message.reply(
+                `「${result.character.name}」には、既にその元ネタが関連付けられています！`
+            );
+            return;
+        }
+
+        await message.reply(
+            `既存のキャラクターに元ネタを追加しました！\n\n` +
+            `👤 名前：${result.character.name}\n` +
+            `📚 追加した元ネタ：${result.relatedWork.name}`
+        );
+
+        return;
+    }
+    
+    const relatedWorkName = message.content.trim();
+
+    if (!relatedWorkName || relatedWorkName.length > 100) {
+        await message.reply(
+            '元ネタの名前は1文字以上、100文字以内でお願いしますね。'
+        );
+        return;
+    }
+
+    const matches = await findRelatedWorks(relatedWorkName);
+
+    if (matches.length === 0) {
+        await message.reply(
+            `「${relatedWorkName}」という元ネタは見つかりませんでした。\n` +
+            'もう一度、登録済みの元ネタ名を教えてくださいね。'
+        );
+        return;
+    }
+
+    if (matches.length > 1) {
+        const candidates = matches
+            .map(work => `・${work.name}`)
+            .join('\n');
+
+        await message.reply(
+            `複数の元ネタが見つかりました！\n\n${candidates}\n\n` +
+            'どの元ネタか、正式名称でもう一度教えてくださいね。'
+        );
+        return;
+    }
+
+    const relatedWork = matches[0];
+const characterName = characterRegistration.name;
+
+// 同じ名前のキャラクターを検索
+const characterMatches = await findCharacters(characterName);
+
+if (characterMatches.length === 0) {
+    const result = await createCharacter(
+        characterName,
+        [relatedWork.id]
+    );
+
+    if (!result.created) {
+        await message.reply(
+            '既存のキャラクターと一致する可能性があります。\n' +
+            '登録をいったん保留しますね。'
+        );
+        return;
+    }
+
+    characterRegistrations.delete(userId);
+
+    await message.reply(
+        `キャラクターを登録しました！\n\n` +
+        `👤 名前：${result.character.name}\n` +
+        `📚 元ネタ：${relatedWork.name}\n` +
+        `🆔 ID：${result.character.id}`
+    );
+
+    return;
+}
+
+// 同名キャラクターが存在する場合
+const candidates = [];
+
+for (const [index, character] of characterMatches.entries()) {
+    const works = await getRelatedWorksByCharacter(character.id);
+
+    candidates.push(
+    `${index + 1}. ${character.name}\n` +
+        `  元ネタ：${works.map(work => work.name).join('、') || '未設定'}\n` +
+        `  ID：${character.id}`
+    );
+}
+
+characterRegistrations.set(userId, {
+    name: characterName,
+    relatedWorkId: relatedWork.id,
+    candidates: characterMatches.map(character => ({
+        id: character.id,
+        name: character.name
+    })),
+    step: 'selectCharacter'
+});
+
+await message.reply(
+    `「${characterName}」と同じ名前のキャラクターが見つかりました！\n\n` +
+    `${candidates.join('\n\n')}\n\n` +
+    '同じキャラクターなら番号を、新しい別人なら「別人として登録」と返信してくださいね！'
+);
+return;
+}
+
+    // 志乃への呼びかけを認識
+    const shinoPattern = /^(琴真\s*志乃|志乃|シノ|しの)(?:さん|ちゃん|様)?[、,\s　!！:：]/;
+    let commandText = message.content;
+
+    const shinoMatch = message.content.match(shinoPattern);
+
+    if (shinoMatch) {
+        commandText = message.content.slice(shinoMatch[0].length).trim();
+    } else if (!message.content.startsWith('!')) {
+        commandText = '';
+    }
+
+    console.log('志乃が認識した命令:', commandText);
+
+
+// 作品名を取得する共通処理
+const extractArtworkKeyword = (text) => {
+    const quotedMatch = text.match(
+        /[「『“"](.+?)[」』”"]/
+    );
+
+    if (quotedMatch) {
+        return quotedMatch[1].trim();
+    }
+
+    return null;
+};
+
+// 元ネタ一覧を表示
+if (
+    commandText.includes('元ネタ一覧') ||
+    commandText.includes('登録済み元ネタ')
+) {
+    try {
+        const relatedWorks = await getRelatedWorkList();
+
+        if (relatedWorks.length === 0) {
+            await message.reply('まだ元ネタは登録されていません！');
+            return;
+        }
+
+        const displayList = relatedWorks
+            .slice(0, 30)
+            .map((work, index) => {
+                return `${index + 1}. **${work.name}**`;
+            })
+            .join('\n');
+
+        await message.reply(
+            `📚 **登録済み元ネタ一覧**\n\n` +
+            `${displayList}\n\n` +
+            `登録数：${relatedWorks.length}件` +
+            (relatedWorks.length > 30
+                ? '\n※先頭30件を表示しています。'
+                : '')
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('元ネタ一覧の取得に失敗しました！');
+    }
+
+    return;
+}
+
+
+// キャラクター一覧を表示
+if (
+    commandText.includes('キャラクター一覧') ||
+    commandText.includes('登録済みキャラクター')
+) {
+    try {
+        const characters = await getCharacterList();
+
+        if (characters.length === 0) {
+            await message.reply('まだキャラクターは登録されていません！');
+            return;
+        }
+
+        const displayList = await Promise.all(
+            characters.slice(0, 30).map(async (character, index) => {
+                const works = await getRelatedWorksByCharacter(character.id);
+
+                const workNames = works.length > 0
+                    ? works.map(work => work.name).join('、')
+                    : '未設定';
+
+                return (
+                    `${index + 1}. **${character.name}**\n` +
+                    `   元ネタ：${workNames}`
+                );
+            })
+        );
+
+        await message.reply(
+            `👤 **登録済みキャラクター一覧**\n\n` +
+            `${displayList.join('\n\n')}\n\n` +
+            `登録数：${characters.length}件` +
+            (characters.length > 30
+                ? '\n※先頭30件を表示しています。'
+                : '')
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('キャラクター一覧の取得に失敗しました！');
+    }
+
+    return;
+}
+
+
+// キャラクターを登録
+if (
+    commandText.includes('キャラクター') &&
+    (
+        commandText.includes('登録して') ||
+        commandText.includes('追加して')
+    )
+) {
+    try {
+        const nameMatch = commandText.match(
+            /[「『“"](.+?)[」』”"]/
+        );
+
+        if (!nameMatch) {
+            await message.reply(
+                '登録するキャラクター名を「」で囲んで教えてくださいね！'
+            );
+            return;
+        }
+
+        const name = nameMatch[1].trim();
+
+        if (!name || name.length > 100) {
+            await message.reply(
+                'キャラクター名は1文字以上、100文字以内でお願いしますね。'
+            );
+            return;
+        }
+
+        characterRegistrations.set(userId, {
+            name: name
+        });
+
+        await message.reply(
+            `「${name}」ですね！\n\n` +
+            'このキャラクターの元ネタを教えてください！\n' +
+            '登録済みの元ネタ名を送ってくださいね。'
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('キャラクター登録の開始に失敗しました……。');
+    }
+
+    return;
+}
+
+// 元ネタを登録
+if (
+    commandText.includes('元ネタ') &&
+    (
+        commandText.includes('登録して') ||
+        commandText.includes('登録して！') ||
+        commandText.includes('追加して')
+    )
+) {
+    try {
+        const nameMatch = commandText.match(
+            /[「『“"](.+?)[」』”"]/
+        );
+
+        if (!nameMatch) {
+            await message.reply(
+                '登録する元ネタ名を「」で囲んで教えてください！'
+            );
+            return;
+        }
+
+        const name = nameMatch[1].trim();
+
+        const result = await createRelatedWork(name);
+
+        if (!result.created) {
+            const candidates = result.matches
+                .map(work => `・${work.name}`)
+                .join('\n');
+
+            await message.reply(
+                `「${name}」と一致する元ネタが既に登録されています！\n\n` +
+                `${candidates}\n\n` +
+                '別名として登録するか、新しい元ネタとして登録するか確認してください。'
+            );
+            return;
+        }
+
+        await message.reply(
+            `元ネタを登録しました！\n\n` +
+            `📚 名前：${result.relatedWork.name}\n` +
+            `🆔 ID：${result.relatedWork.id}`
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('元ネタの登録に失敗しました！');
+    }
+
+    return;
+}
+
+// 元ネタに別名を追加
+if (
+    commandText.includes('別名') &&
+    (
+        commandText.includes('追加して') ||
+        commandText.includes('登録して')
+    )
+) {
+    try {
+        const nameMatches = [
+            ...commandText.matchAll(/[「『“"](.+?)[」』”"]/g)
+        ];
+
+        if (nameMatches.length < 2) {
+            await message.reply(
+                '元ネタ名と追加する別名を、それぞれ「」で囲んで教えてください！'
+            );
+            return;
+        }
+
+        const relatedWorkName = nameMatches[0][1].trim();
+        const alias = nameMatches[1][1].trim();
+
+        const matches = await findRelatedWorks(relatedWorkName);
+
+        if (matches.length === 0) {
+            await message.reply(
+                `「${relatedWorkName}」という元ネタは見つかりませんでした！`
+            );
+            return;
+        }
+
+        if (matches.length > 1) {
+            const candidates = matches
+                .map(work => `・${work.name}`)
+                .join('\n');
+
+            await message.reply(
+                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+            );
+            return;
+        }
+
+        const target = matches[0];
+
+        const result = await addRelatedWorkAlias(
+            target.id,
+            alias
+        );
+
+        if (!result.added) {
+            const candidates = result.matches
+                .map(work => `・${work.name}`)
+                .join('\n');
+
+            await message.reply(
+                `「${alias}」は既に登録済みの名前と一致しています！\n\n${candidates}`
+            );
+            return;
+        }
+
+        await message.reply(
+            `別名を追加しました！\n\n` +
+            `📚 元ネタ：${target.name}\n` +
+            `🔖 追加した別名：${alias}`
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('別名の追加に失敗しました！');
+    }
+
+    return;
+}
+
+// 元ネタの詳細を表示
+if (
+    commandText.includes('詳細') &&
+    commandText.match(/[「『“"].+?[」』”"]/)
+) {
+    try {
+        const nameMatch = commandText.match(
+            /[「『“"](.+?)[」』”"]/
+        );
+
+        if (!nameMatch) {
+            await message.reply(
+                '詳細を確認したい元ネタ名を「」で囲んで教えてください！'
+            );
+            return;
+        }
+
+        const name = nameMatch[1].trim();
+        const matches = await findRelatedWorks(name);
+
+        if (matches.length === 0) {
+            await message.reply(
+                `「${name}」という元ネタは見つかりませんでした！`
+            );
+            return;
+        }
+
+        if (matches.length > 1) {
+            const candidates = matches
+                .map(work => `・${work.name}`)
+                .join('\n');
+
+            await message.reply(
+                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+            );
+            return;
+        }
+
+        const target = matches[0];
+        const usage = await checkRelatedWorkUsage(target.id);
+
+        const aliases = target.aliases?.length
+            ? target.aliases.join('、')
+            : 'なし';
+
+        await message.reply(
+            `📚 **元ネタの詳細**\n\n` +
+            `**正式名称：** ${target.name}\n` +
+            `**別名：** ${aliases}\n` +
+            `**関連作品数：** ${usage.count}件\n` +
+            `**登録ID：** ${target.id}`
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('元ネタの詳細取得に失敗しました！');
+    }
+
+    return;
+}
+
+// 元ネタの正式名称を変更
+if (
+    commandText.includes('名前変更') &&
+    commandText.includes('元ネタ')
+) {
+    try {
+        const nameMatches = [
+            ...commandText.matchAll(/[「『“"](.+?)[」』”"]/g)
+        ];
+
+        if (nameMatches.length < 2) {
+            await message.reply(
+                '変更前と変更後の元ネタ名を、それぞれ「」で囲んで教えてください！'
+            );
+            return;
+        }
+
+        const oldName = nameMatches[0][1].trim();
+        const newName = nameMatches[1][1].trim();
+
+        const matches = await findRelatedWorks(oldName);
+
+        if (matches.length === 0) {
+            await message.reply(
+                `「${oldName}」という元ネタは見つかりませんでした！`
+            );
+            return;
+        }
+
+        if (matches.length > 1) {
+            const candidates = matches
+                .map(work => `・${work.name}`)
+                .join('\n');
+
+            await message.reply(
+                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+            );
+            return;
+        }
+
+        const target = matches[0];
+
+        const result = await renameRelatedWork(
+            target.id,
+            newName
+        );
+
+        if (!result.renamed) {
+            if (result.unchanged) {
+                await message.reply(
+                    '指定された名前は、現在の正式名称と同じです！'
+                );
+                return;
+            }
+
+            const candidates = result.matches
+                .map(work => `・${work.name}`)
+                .join('\n');
+
+            await message.reply(
+                `「${newName}」は既に別の元ネタで使用されています！\n\n${candidates}`
+            );
+            return;
+        }
+
+        await message.reply(
+            `元ネタの正式名称を変更しました！\n\n` +
+            `変更前：${target.name}\n` +
+            `変更後：${result.relatedWork.name}\n` +
+            `登録ID：${result.relatedWork.id}`
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('元ネタの名前変更に失敗しました！');
+    }
+
+    return;
+}
+
+// 元ネタの別名を削除
+if (
+    commandText.includes('別名') &&
+    (
+        commandText.includes('削除して') ||
+        commandText.includes('消して')
+    )
+) {
+    try {
+        const nameMatches = [
+            ...commandText.matchAll(/[「『“"](.+?)[」』”"]/g)
+        ];
+
+        if (nameMatches.length < 2) {
+            await message.reply(
+                '元ネタ名と削除する別名を、それぞれ「」で囲んで教えてください！'
+            );
+            return;
+        }
+
+        const relatedWorkName = nameMatches[0][1].trim();
+        const alias = nameMatches[1][1].trim();
+
+        const matches = await findRelatedWorks(relatedWorkName);
+
+        if (matches.length === 0) {
+            await message.reply(
+                `「${relatedWorkName}」という元ネタは見つかりませんでした！`
+            );
+            return;
+        }
+
+        if (matches.length > 1) {
+            const candidates = matches
+                .map(work => `・${work.name}`)
+                .join('\n');
+
+            await message.reply(
+                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+            );
+            return;
+        }
+
+        const target = matches[0];
+
+        const result = await removeRelatedWorkAlias(
+            target.id,
+            alias
+        );
+
+        if (!result.removed) {
+            await message.reply(
+                `「${alias}」という別名は「${target.name}」に登録されていません！`
+            );
+            return;
+        }
+
+        await message.reply(
+            `別名を削除しました！\n\n` +
+            `📚 元ネタ：${target.name}\n` +
+            `🔖 削除した別名：${result.removedAlias}`
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('別名の削除に失敗しました！');
+    }
+
+    return;
+}
+
+// 元ネタそのものを削除
+if (
+    commandText.includes('元ネタ') &&
+    (
+        commandText.includes('削除して') ||
+        commandText.includes('消して')
+    ) &&
+    !commandText.includes('別名')
+) {
+    try {
+        const nameMatch = commandText.match(
+            /[「『“"](.+?)[」』”"]/
+        );
+
+        if (!nameMatch) {
+            await message.reply(
+                '削除する元ネタ名を「」で囲んで教えてください！'
+            );
+            return;
+        }
+
+        const name = nameMatch[1].trim();
+        const matches = await findRelatedWorks(name);
+
+        if (matches.length === 0) {
+            await message.reply(
+                `「${name}」という元ネタは見つかりませんでした！`
+            );
+            return;
+        }
+
+        if (matches.length > 1) {
+            const candidates = matches
+                .map(work => `・${work.name}`)
+                .join('\n');
+
+            await message.reply(
+                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+            );
+            return;
+        }
+
+        const target = matches[0];
+
+        const result = await deleteRelatedWork(target.id);
+
+        if (!result.deleted) {
+            await message.reply(
+                `「${target.name}」は作品に関連付けられているため削除できません！\n\n` +
+                `関連作品数：${result.count}件\n` +
+                '先に作品との関連付けを解除してください。'
+            );
+            return;
+        }
+
+        await message.reply(
+            `元ネタを削除しました！\n\n` +
+            `📚 削除した名前：${result.relatedWork.name}\n` +
+            `🆔 登録ID：${result.relatedWork.id}`
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('元ネタの削除に失敗しました！');
+    }
+
+    return;
+}
+
+// 作品に元ネタを関連付ける
+if (
+    commandText.includes('関連付け') &&
+    commandText.includes('元ネタ') &&
+    !commandText.includes('解除して') &&
+    !commandText.includes('外して')
+) {
+    try {
+        const nameMatches = [
+            ...commandText.matchAll(/[「『“"](.+?)[」』”"]/g)
+        ];
+
+        if (nameMatches.length < 2) {
+            await message.reply(
+                '作品名と元ネタ名を、それぞれ「」で囲んで教えてください！'
+            );
+            return;
+        }
+
+        const artworkName = nameMatches[0][1].trim();
+        const relatedWorkName = nameMatches[1][1].trim();
+
+        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const artworks = JSON.parse(data);
+
+        const artworkMatches = artworks.filter(
+            item => item.title.toLowerCase() === artworkName.toLowerCase()
+        );
+
+        if (artworkMatches.length === 0) {
+            await message.reply(
+                `「${artworkName}」という作品は見つかりませんでした！`
+            );
+            return;
+        }
+
+        if (artworkMatches.length > 1) {
+            await message.reply(
+                `「${artworkName}」という名前の作品が複数あります。作品を特定してください！`
+            );
+            return;
+        }
+
+        const relatedWorkMatches = await findRelatedWorks(relatedWorkName);
+
+        if (relatedWorkMatches.length === 0) {
+            await message.reply(
+                `「${relatedWorkName}」という元ネタは見つかりませんでした！`
+            );
+            return;
+        }
+
+        if (relatedWorkMatches.length > 1) {
+            const candidates = relatedWorkMatches
+                .map(work => `・${work.name}`)
+                .join('\n');
+
+            await message.reply(
+                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+            );
+            return;
+        }
+
+        const result = await addRelatedWorkToArtwork(
+            artworkMatches[0].id,
+            relatedWorkMatches[0].id
+        );
+
+        if (!result.added) {
+            await message.reply(
+                `「${artworkName}」には、既に「${relatedWorkMatches[0].name}」が関連付けられています！`
+            );
+            return;
+        }
+
+        await message.reply(
+            `元ネタを関連付けました！\n\n` +
+            `🎨 作品：${result.artwork.title}\n` +
+            `📚 元ネタ：${result.relatedWork.name}`
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('元ネタの関連付けに失敗しました！');
+    }
+
+    return;
+}
+
+// 作品と元ネタの関連付けを解除
+if (
+    commandText.includes('関連付け') &&
+    (
+        commandText.includes('解除して') ||
+        commandText.includes('外して')
+    ) &&
+    commandText.includes('元ネタ')
+) {
+    try {
+        const nameMatches = [
+            ...commandText.matchAll(/[「『“"](.+?)[」』”"]/g)
+        ];
+
+        if (nameMatches.length < 2) {
+            await message.reply(
+                '作品名と元ネタ名を、それぞれ「」で囲んで教えてください！'
+            );
+            return;
+        }
+
+        const artworkName = nameMatches[0][1].trim();
+        const relatedWorkName = nameMatches[1][1].trim();
+
+        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const artworks = JSON.parse(data);
+
+        const artworkMatches = artworks.filter(
+            item => item.title.toLowerCase() === artworkName.toLowerCase()
+        );
+
+        if (artworkMatches.length === 0) {
+            await message.reply(
+                `「${artworkName}」という作品は見つかりませんでした！`
+            );
+            return;
+        }
+
+        if (artworkMatches.length > 1) {
+            await message.reply(
+                `「${artworkName}」という名前の作品が複数あります。作品を特定してください！`
+            );
+            return;
+        }
+
+        const relatedWorkMatches = await findRelatedWorks(relatedWorkName);
+
+        if (relatedWorkMatches.length === 0) {
+            await message.reply(
+                `「${relatedWorkName}」という元ネタは見つかりませんでした！`
+            );
+            return;
+        }
+
+        if (relatedWorkMatches.length > 1) {
+            const candidates = relatedWorkMatches
+                .map(work => `・${work.name}`)
+                .join('\n');
+
+            await message.reply(
+                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+            );
+            return;
+        }
+
+        const result = await removeRelatedWorkFromArtwork(
+            artworkMatches[0].id,
+            relatedWorkMatches[0].id
+        );
+
+        if (!result.removed) {
+            await message.reply(
+                `「${artworkName}」には「${relatedWorkMatches[0].name}」が関連付けられていません！`
+            );
+            return;
+        }
+
+        await message.reply(
+            `元ネタとの関連付けを解除しました！\n\n` +
+            `🎨 作品：${result.artwork.title}\n` +
+            `📚 元ネタ：${result.relatedWork.name}`
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('元ネタの関連付け解除に失敗しました！');
+    }
+
+    return;
+}
+
+// 元ネタごとの関連作品一覧を表示
+if (
+    commandText.includes('関連作品一覧') ||
+    commandText.includes('関連作品を見せて')
+) {
+    try {
+        const nameMatch = commandText.match(
+            /[「『“"](.+?)[」』”"]/
+        );
+
+        if (!nameMatch) {
+            await message.reply(
+                '関連作品を確認したい元ネタ名を「」で囲んで教えてください！'
+            );
+            return;
+        }
+
+        const relatedWorkName = nameMatch[1].trim();
+        const matches = await findRelatedWorks(relatedWorkName);
+
+        if (matches.length === 0) {
+            await message.reply(
+                `「${relatedWorkName}」という元ネタは見つかりませんでした！`
+            );
+            return;
+        }
+
+        if (matches.length > 1) {
+            const candidates = matches
+                .map(work => `・${work.name}`)
+                .join('\n');
+
+            await message.reply(
+                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+            );
+            return;
+        }
+
+        const target = matches[0];
+
+        const artworks = await getArtworksByRelatedWork(target.id);
+
+        if (artworks.length === 0) {
+            await message.reply(
+                `「${target.name}」に関連付けられた作品はまだありません！`
+            );
+            return;
+        }
+
+        const artworkList = artworks
+            .map((artwork, index) =>
+                `${index + 1}. **${artwork.title}**\n` +
+                `   作者：${artwork.author || '不明'}`
+            )
+            .join('\n\n');
+
+        await message.reply(
+            `📚 **${target.name} の関連作品一覧**\n\n` +
+            `登録作品数：${artworks.length}件\n\n` +
+            artworkList
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('関連作品一覧の取得に失敗しました！');
+    }
+
+    return;
+}
+
+// アーカイブ概要を表示
+if (
+    commandText.includes('アーカイブ情報') ||
+    commandText.includes('アーカイブの状況') ||
+    commandText.includes('全体の状況')
+) {
+    try {
+        // 作品データを読み込む
+        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const artworks = JSON.parse(data);
+
+        // コメントデータを読み込む
+        let comments = [];
+
+        try {
+            const commentData = await fs.readFile(COMMENTS_FILE, 'utf8');
+            comments = JSON.parse(commentData);
+        } catch (error) {
+            if (error.code !== 'ENOENT') {
+                throw error;
+            }
+        }
+
+        // 作者数を集計
+        const authors = new Set(
+            artworks
+                .map(artwork => artwork.author)
+                .filter(author => author)
+        );
+
+        // 登録者数を集計
+        const registrants = new Set(
+            artworks
+                .map(artwork => artwork.registeredById)
+                .filter(id => id)
+        );
+
+        await message.reply(
+            `📚 **ART MEMORY アーカイブ情報**\n\n` +
+            `🖼️ 総作品数：${artworks.length}作品\n` +
+            `🎨 登録作者数：${authors.size}名\n` +
+            `👤 登録者数：${registrants.size}名\n` +
+            `💬 コメント総数：${comments.length}件`
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('アーカイブ情報の読み込みに失敗しました！');
+    }
+
+    return;
+}
+
+
+    // 作者一覧を表示
+if (
+    commandText.includes('作者一覧') ||
+    commandText.includes('登録作者一覧')
+) {
+    try {
+        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const artworks = JSON.parse(data);
+
+        if (artworks.length === 0) {
+            await message.reply('まだ作品が登録されていません！');
+            return;
+        }
+
+        // 作者ごとに作品数を集計
+        const authorCounts = new Map();
+
+        for (const artwork of artworks) {
+            const author = artwork.author || '作者不明';
+
+            authorCounts.set(
+                author,
+                (authorCounts.get(author) || 0) + 1
+            );
+        }
+
+        // 作者一覧を作成
+        const display = [...authorCounts.entries()]
+            .map(([author, count], index) => {
+                return `**${index + 1}. ${author}**\n登録作品：${count}作品`;
+            })
+            .join('\n\n');
+
+        await message.reply({
+            content:
+                `🎨 **登録作者一覧**\n\n` +
+                `${display}\n\n` +
+                `全${authorCounts.size}名`,
+            allowedMentions: { parse: [] }
+        });
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('作者一覧の読み込みに失敗しました！');
+    }
+
+    return;
+}
+
+    // 作品一覧を表示
+    if (
+    commandText.includes('作品一覧') ||
+    commandText.includes('登録作品一覧')
+) {
+        try {
+            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const artworks = JSON.parse(data);
+
+            if (artworks.length === 0) {
+                await message.reply('まだ作品が登録されていません！');
+                return;
+            }
+
+            const display = artworks.slice(0, 10).map((artwork, index) => {
+            const author = artwork.author || '作者不明';
+            const registeredBy = artwork.registeredBy || '登録者不明';
+
+            return (
+                `**${index + 1}. ${artwork.title}**\n` +
+                `作者：${author}\n` +
+                `登録者：${registeredBy}`
+            );
+        }).join('\n\n');
+
+            await message.reply({
+                content: `📚 **登録作品一覧**\n\n${display}\n\n全${artworks.length}作品`,
+                allowedMentions: { parse: [] }
+            });
+
+        } catch (error) {
+            console.error(error);
+            await message.reply('作品一覧の読み込みに失敗しました！');
+        }
+
+        return;
+    }
+
+
+// ランダムに作品を表示
+if (
+    commandText.includes('ランダム表示') ||
+    commandText.includes('ランダムで作品') ||
+    commandText.includes('適当に作品')
+) {
+    try {
+        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const artworks = JSON.parse(data);
+
+        if (artworks.length === 0) {
+            await message.reply('まだ作品が登録されていません！');
+            return;
+        }
+
+        // ランダムに1作品選ぶ
+        const artwork = artworks[
+            Math.floor(Math.random() * artworks.length)
+        ];
+
+        const imagePath = path.join(UPLOAD_DIR, artwork.imageFile);
+
+        // 画像付きで紹介
+        await message.reply({
+            content:
+                `🎲 **過去作品を発掘！**\n\n` +
+                `**${artwork.title}**\n` +
+                `作者：${artwork.author}`,
+            files: [imagePath]
+        });
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('作品の読み込みに失敗しました！');
+    }
+
+    return;
+}
+
+
+    // 会話文から作者名を取り出す
+    const authorMatch = commandText.match(
+        /(.+?)(?:さん|くん|ちゃん)?(?:が作った|の)(?:作品|絵|イラスト)/
+    );
+
+
+    // 作者別に作品を検索
+    
+if (
+    authorMatch &&
+    !/^\d+\s*番/.test(commandText) &&
+    !/詳細|詳しく|説明|紹介文|タイトル|名前/.test(commandText) &&
+    /見せて|探して|ある|教えて|どれ|検索|見たい/.test(commandText)
+)
+ {
+        try {
+            // コマンドの後ろから検索ワードを取得
+            const keyword = authorMatch[1].trim();
+
+            if (!keyword) {
+                await message.reply('検索したい作者名を入力してください！\n例：!search 島野');
+                return;
+            }
+
+            // 保存データを読み込む
+            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const artworks = JSON.parse(data);
+
+            // 作者名で検索（部分一致・大文字小文字を区別しない）
+            const results = artworks.filter(artwork =>
+                artwork.author.toLowerCase().includes(keyword.toLowerCase())
+            );
+
+            if (results.length === 0) {
+                await message.reply(`「${keyword}」の作品は見つかりませんでした！`);
+                return;
+            }
+
+            // 検索結果を表示
+            const display = results.slice(0, 10).map((artwork, index) => {
+                return `**${index + 1}. ${artwork.title}**\n作者：${artwork.author}`;
+            }).join('\n\n');
+
+            await message.reply(
+                `🔎 **「${keyword}」の検索結果**\n\n` +
+                `${display}\n\n` +
+                `全${results.length}作品`
+            );
+
+        } catch (error) {
+            console.error(error);
+            await message.reply('作品の検索に失敗しました！');
+        }
+
+        return;
+    }
+
+
+    // 作者変更の命令
+    
+    // 作者変更の命令
+    if (
+        commandText.includes('作者を変更') ||
+        commandText.includes('作者を変えて') ||
+        /作者を.+に(?:変更|変えて|して)/.test(commandText)
+    ) {
+        try {
+            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const artworks = JSON.parse(data);
+
+            // 志乃への呼びかけや記号を取り除く
+            const cleanedText = commandText
+                .replace(/^(?:琴真\s*志乃|志乃|シノ|しの)(?:さん|ちゃん|様)?[、,\s　!！:：]*/, '')
+                .replace(/[「」『』]/g, '')
+                .trim();
+
+            // 作品名と新しい作者名を同時に取得
+            const directMatch = cleanedText.match(
+                /^(.+?)の作者を(.+?)(?:に)?(?:変更して|変更|変えて|にして)(?:ください)?[！!。]*$/
+            );
+
+            let keyword;
+            let newAuthor;
+
+            if (directMatch) {
+                keyword = directMatch[1].trim();
+                newAuthor = directMatch[2].trim();
+            } else {
+                // 従来どおり作品名だけを取得
+                keyword = extractArtworkKeyword(commandText) ||
+                    cleanedText
+                        .replace(/の作者を(?:変更|変えて).*/g, '')
+                        .replace(/作者を(?:変更|変えて).*/g, '')
+                        .trim();
+            }
+
+            const results = artworks.filter(item =>
+                item.title.toLowerCase().includes(keyword.toLowerCase())
+            );
+
+            if (results.length === 0) {
+                await message.reply(
+                    `「${keyword}」という作品は見つかりませんでした……。`
+                );
+                return;
+            }
+
+            if (results.length > 1) {
+                await message.reply(
+                    '候補が複数あります。もう少し作品名を詳しく教えてくださいね。'
+                );
+                return;
+            }
+
+            const artwork = results[0];
+
+            // 新しい作者名まで指定されている場合
+            if (newAuthor) {
+
+                if (newAuthor.length > 100) {
+                    await message.reply('作者名は100文字以内でお願いします！');
+                    return;
+                }
+
+                const oldAuthor = artwork.author;
+                artwork.author = newAuthor;
+
+                await fs.writeFile(
+                    DATA_FILE,
+                    JSON.stringify(artworks, null, 2),
+                    'utf8'
+                );
+
+                await message.reply(
+                    `作者を変更しました！\n\n` +
+                    `作品：${artwork.title}\n` +
+                    `変更前：${oldAuthor}\n` +
+                    `変更後：${newAuthor}`
+                );
+
+                console.log(
+                    `作者を変更しました：${artwork.title} / ${oldAuthor} → ${newAuthor}`
+                );
+
+            } else {
+                // 新しい作者名がない場合は従来の入力待ち
+                authorEdits.set(userId, {
+                    artworkId: artwork.id
+                });
+
+                await message.reply(
+                    `「${artwork.title}」の作者を変更するのですね！新しい作者名を教えてください。`
+                );
+            }
+
+        } catch (error) {
+            console.error(error);
+            await message.reply('作品情報の読み込み・変更に失敗しました……。');
+        }
+
+        return;
+    }
+
+
+
+// 作品タイトルの変更
+
+    if (
+        commandText.includes('タイトルを変更') ||
+        commandText.includes('タイトルを変えて') ||
+        commandText.includes('名前を変更') ||
+        commandText.includes('名前を変えて')
+    ) {
+        try {
+            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const artworks = JSON.parse(data);
+
+            const keyword = extractArtworkKeyword(commandText) ||
+                commandText
+                    .replace(/の(?:タイトル|名前)を(?:変更|変えて).*/g, '')
+                    .replace(/(?:タイトル|名前)を(?:変更|変えて).*/g, '')
+                    .replace(/しの|シノ|志乃|琴真\s*志乃/g, '')
+                    .replace(/[、,\s　！!。]/g, '')
+                    .trim();
+
+            const results = artworks.filter(item =>
+                item.title.toLowerCase().includes(keyword.toLowerCase())
+            );
+
+            if (results.length === 0) {
+                await message.reply(`「${keyword}」という作品は見つかりませんでした……。`);
+                return;
+            }
+
+            if (results.length > 1) {
+                await message.reply('候補が複数あります。もう少し作品名を詳しく教えてくださいね。');
+                return;
+            }
+
+            titleEdits.set(userId, {
+                artworkId: results[0].id
+            });
+
+            await message.reply(
+                `「${results[0].title}」を変更するのですね！新しいタイトルを教えてください。`
+            );
+
+        } catch (error) {
+            console.error(error);
+            await message.reply('作品情報の読み込みに失敗しました……。');
+        }
+
+        return;
+    }
+
+
+
+// 作品紹介文の追加・変更
+if (
+    commandText.includes('説明を追加') ||
+    commandText.includes('紹介文を追加') ||
+    commandText.includes('説明を変更') ||
+    commandText.includes('紹介文を変更')
+) {
+    try {
+        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const artworks = JSON.parse(data);
+
+        // 対象の作品名を取り出す
+        
+        const keyword = extractArtworkKeyword(commandText) ||
+            commandText
+                .replace(/(?:に|の)?(?:説明|紹介文)を(?:追加|変更)(?:してほしい|して|してね|してください)?/g, '')
+                .replace(/しの|シノ|志乃|琴真\s*志乃/g, '')
+                .replace(/[、,\s　！!。]/g, '')
+                .trim();
+
+        console.log('説明文編集で受け取った命令:', commandText);
+        console.log('作品検索に使うキーワード:', keyword);
+
+
+        if (!keyword) {
+            await message.reply('どの作品に紹介文を追加しますか？作品名を教えてくださいね。');
+            return;
+        }
+
+        const results = artworks.filter(item =>
+            item.title.toLowerCase().includes(keyword.toLowerCase())
+        );
+
+        if (results.length === 0) {
+            await message.reply(`「${keyword}」という作品は見つかりませんでした……。`);
+            return;
+        }
+
+        if (results.length > 1) {
+            await message.reply('候補が複数あります。もう少し作品名を詳しく教えてくださいね。');
+            return;
+        }
+
+        descriptionEdits.set(userId, {
+            artworkId: results[0].id
+        });
+
+        await message.reply(
+            `「${results[0].title}」に紹介文を追加するのですね！どんな内容にしましょうか？`
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('作品情報の読み込みに失敗しました……。');
+    }
+
+    return;
+}
+
+
+
+    // 作品の詳細を表示
+    
+
+if (
+    commandText.includes('詳細') ||
+    commandText.includes('詳しく') ||
+    commandText.includes('見せて') ||
+    commandText.includes('見たい') ||
+    commandText.includes('教えて')
+) {
+    try {
+        // 保存データを読み込む
+        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const artworks = JSON.parse(data);
+
+        // 番号指定があるか確認
+        const numberMatch = commandText.match(
+            /(\d+)\s*番(?:目)?(?:の作品)?|作品番号\s*(\d+)/
+        );
+
+        let artwork;
+
+        if (numberMatch) {
+            const number = Number(numberMatch[1] || numberMatch[2]);
+            artwork = artworks[number - 1];
+
+            if (!artwork) {
+                await message.reply('その番号の作品は見つかりませんでした……。');
+                return;
+            }
+
+        } else {
+            // 作品名から検索する
+            
+const keyword = extractArtworkKeyword(commandText) ||
+    commandText
+        .replace(/作品の詳細|作品詳細|作品について/g, '')
+        .replace(/の詳細を|の詳細|について/g, '')
+        .replace(/詳しく|詳細|見せて|見たい|教えて/g, '')
+        .replace(/を|ください|お願い|！|!|。|〜/g, '')
+        .trim();
+
+
+            if (!keyword) {
+                await message.reply('どの作品をご覧になりますか？作品名を教えてくださいね。');
+                return;
+            }
+
+            const results = artworks.filter(item =>
+                item.title.toLowerCase().includes(keyword.toLowerCase())
+            );
+
+            if (results.length === 0) {
+                await message.reply(`「${keyword}」に該当する作品は見つかりませんでした……。`);
+                return;
+            }
+
+            if (results.length > 1) {
+                const display = results.map((item, index) => {
+                    return `**${index + 1}. ${item.title}**（作者：${item.author}）`;
+                }).join('\n');
+
+                await message.reply(
+                    `いくつか候補が見つかりました！\n\n${display}\n\n作品名をもう少し詳しく教えてくださいね。`
+                );
+                return;
+            }
+
+            artwork = results[0];
+        }
+
+        // 実際の作品番号を取得
+        const number = artworks.findIndex(item => item.id === artwork.id) + 1;
+
+
+        if (!artwork) {
+            await message.reply('その番号の作品は見つかりませんでした！');
+            return;
+        }
+
+        // 登録日時を整形
+        const date = new Date(artwork.createdAt).toLocaleString('ja-JP');
+
+        // 登録者を取得
+        const registeredBy = artwork.registeredBy || '登録者不明';
+
+
+// 紹介文を取得
+const descriptionDisplay = artwork.description
+    ? artwork.description
+    : '紹介文はまだありません。';
+
+
+        // コメントを読み込む
+        const commentData = await fs.readFile(COMMENTS_FILE, 'utf8');
+        const comments = JSON.parse(commentData);
+
+        // この作品に付いたコメントだけを取得
+        const artworkComments = comments.filter(
+            item => item.artworkId === artwork.id
+        );
+
+        // コメント一覧を作成
+        let commentDisplay = '';
+
+        if (artworkComments.length === 0) {
+            commentDisplay = 'まだコメントはありません！';
+        } else {
+            commentDisplay = artworkComments.map((item, index) => {
+                const commentDate = new Date(item.createdAt).toLocaleString('ja-JP');
+
+                return (
+                    `**${index + 1}. ${item.userName}**\n` +
+                    `${item.comment}\n` +
+                    `投稿日時：${commentDate}`
+                );
+            }).join('\n\n');
+        }
+
+        const imagePath = path.join(UPLOAD_DIR, artwork.imageFile);
+
+        // 作品詳細とコメントを画像付きで表示
+        await message.reply({
+            content:
+                `🖼️ **作品詳細：${number}番**\n\n` +
+                `**タイトル：** ${artwork.title}\n` +
+                
+                `**作者：** ${artwork.author}\n` +
+                `**登録者：** ${registeredBy}\n` +
+                `**登録日時：** ${date}\n\n` +
+                `📝 **紹介文：**\n${descriptionDisplay}\n\n` +
+                `💬 **コメント一覧（${artworkComments.length}件）**\n\n` +
+
+                `${commentDisplay}`,
+            files: [imagePath]
+        });
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('作品詳細の読み込みに失敗しました！');
+    }
+
+    return;
+}
+
+
+
+
+    // 登録開始
+    if (message.content === '!register') {
+        registrations.set(userId, { stage: 'image' });
+
+        await message.reply(
+            '作品登録を開始します！\nまず、登録したい画像を添付して送ってください！'
+        );
+        return;
+    }
+
+    // 登録キャンセル
+    if (message.content === '!cancel') {
+        registrations.delete(userId);
+        await message.reply('作品登録をキャンセルしました！');
+        return;
+    }
+
+     if (message.content === '!favorite' || message.content.startsWith('!favorite ')) {
+        try {
+            const numberText = message.content.slice('!favorite'.length).trim();
+            const number = Number(numberText);
+
+            if (!numberText || !Number.isInteger(number) || number < 1) {
+                await message.reply('作品番号を指定してください！\n例：!favorite 2');
+                return;
+            }
+
+            // 作品データを読み込む
+            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const artworks = JSON.parse(data);
+
+            const artwork = artworks[number - 1];
+
+            if (!artwork) {
+                await message.reply('その番号の作品は見つかりませんでした！');
+                return;
+            }
+
+            // お気に入りデータを読み込む
+            let favorites = [];
+
+            try {
+                const favoriteData = await fs.readFile(FAVORITES_FILE, 'utf8');
+                favorites = JSON.parse(favoriteData);
+            } catch (error) {
+                if (error.code !== 'ENOENT') throw error;
+            }
+
+            // すでに登録済みか確認
+            const alreadyFavorite = favorites.some(item =>
+                item.userId === userId && item.artworkId === artwork.id
+            );
+
+            if (alreadyFavorite) {
+                await message.reply('この作品はすでにお気に入り登録されています！');
+                return;
+            }
+
+            // お気に入りに追加
+            favorites.push({
+                userId: userId,
+                artworkId: artwork.id
+            });
+
+            await fs.writeFile(
+                FAVORITES_FILE,
+                JSON.stringify(favorites, null, 2),
+                'utf8'
+            );
+
+            await message.reply(
+                `⭐ **お気に入り登録しました！**\n\n` +
+                `作品：${artwork.title}\n` +
+                `作者：${artwork.author}`
+            );
+
+        } catch (error) {
+            console.error(error);
+            await message.reply('お気に入り登録に失敗しました！');
+        }
+
+        return;
+    }
+
+
+    // お気に入り一覧を表示
+    if (message.content === '!favorites') {
+        try {
+            // お気に入りデータを読み込む
+            let favorites = [];
+
+            try {
+                const favoriteData = await fs.readFile(FAVORITES_FILE, 'utf8');
+                favorites = JSON.parse(favoriteData);
+            } catch (error) {
+                if (error.code !== 'ENOENT') throw error;
+            }
+
+            // 自分のお気に入りだけを取得
+            const myFavorites = favorites.filter(item =>
+                item.userId === userId
+            );
+
+            if (myFavorites.length === 0) {
+                await message.reply('まだお気に入り登録した作品がありません！');
+                return;
+            }
+
+            // 作品データを読み込む
+            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const artworks = JSON.parse(data);
+
+            // お気に入り作品を探す
+            const favoriteArtworks = myFavorites
+                .map(item => artworks.find(artwork =>
+                    artwork.id === item.artworkId
+                ))
+                .filter(artwork => artwork);
+
+            if (favoriteArtworks.length === 0) {
+                await message.reply('お気に入り作品が見つかりませんでした！');
+                return;
+            }
+
+            // 一覧を作成
+            const display = favoriteArtworks.map((artwork, index) => {
+                return `**${index + 1}. ${artwork.title}**\n作者：${artwork.author}`;
+            }).join('\n\n');
+
+            await message.reply(
+                `⭐ **お気に入り作品一覧**\n\n` +
+                `${display}\n\n` +
+                `お気に入り合計：${favoriteArtworks.length}作品`
+            );
+
+        } catch (error) {
+            console.error(error);
+            await message.reply('お気に入り一覧の読み込みに失敗しました！');
+        }
+
+        return;
+    }
+
+
+// お気に入り解除
+if (message.content.startsWith('!unfavorite')) {
+    try {
+        const numberText = message.content.split(' ')[1];
+        const number = Number(numberText);
+
+        if (!number || !Number.isInteger(number)) {
+            await message.reply(
+                '作品番号を指定してください！\n例：!unfavorite 2'
+            );
+            return;
+        }
+
+        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const artworks = JSON.parse(data);
+
+        const artwork = artworks[number - 1];
+
+        if (!artwork) {
+            await message.reply('その番号の作品は見つかりませんでした！');
+            return;
+        }
+
+        const favoriteData = await fs.readFile(FAVORITES_FILE, 'utf8');
+        let favorites = JSON.parse(favoriteData);
+
+        const favoriteIndex = favorites.findIndex(item =>
+            item.userId === userId &&
+            item.artworkId === artwork.id
+        );
+
+        if (favoriteIndex === -1) {
+            await message.reply('この作品はお気に入り登録されていません！');
+            return;
+        }
+
+        favorites.splice(favoriteIndex, 1);
+
+        await fs.writeFile(
+            FAVORITES_FILE,
+            JSON.stringify(favorites, null, 2),
+            'utf8'
+        );
+
+        await message.reply(
+            `🗑️ **お気に入り解除完了！**\n\n` +
+            `**${artwork.title}**\n` +
+            `作者：${artwork.author}`
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('お気に入り解除に失敗しました！');
+    }
+
+    return;
+}
+
+// コメント投稿
+if (message.content.startsWith('!comment ')) {
+    try {
+        const parts = message.content.split(' ');
+        const number = Number(parts[1]);
+        const commentText = parts.slice(2).join(' ');
+
+        if (!Number.isInteger(number) || number <= 0 || !commentText) {
+            await message.reply(
+                '作品番号とコメントを入力してください！\n例：!comment 2 この色使い好き！'
+            );
+            return;
+        }
+
+        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const artworks = JSON.parse(data);
+        const artwork = artworks[number - 1];
+
+        if (!artwork) {
+            await message.reply('その番号の作品は見つかりませんでした！');
+            return;
+        }
+
+        const commentData = await fs.readFile(COMMENTS_FILE, 'utf8');
+        const comments = JSON.parse(commentData);
+
+        comments.push({
+            id: randomUUID(),
+            artworkId: artwork.id,
+            userId: userId,
+            userName: message.member?.displayName || message.author.username,
+            comment: commentText,
+            createdAt: new Date().toISOString()
+        });
+
+        await fs.writeFile(
+            COMMENTS_FILE,
+            JSON.stringify(comments, null, 2),
+            'utf8'
+        );
+
+        await message.reply(
+            `💬 **コメントを保存しました！**\n\n` +
+            `作品：${artwork.title}\n` +
+            `コメント：${commentText}`
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('コメントの保存に失敗しました！');
+    }
+
+    return;
+}
+
+
+    // 作者変更待ちの場合
+    const authorEdit = authorEdits.get(userId);
+
+    if (authorEdit) {
+        const newAuthor = message.content.trim();
+
+        if (!newAuthor || newAuthor.length > 100) {
+            await message.reply('作者名は1文字以上、100文字以内でお願いしますね。');
+            return;
+        }
+
+        try {
+            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const artworks = JSON.parse(data);
+
+            const artwork = artworks.find(
+                item => item.id === authorEdit.artworkId
+            );
+
+            if (!artwork) {
+                await message.reply('変更する作品が見つかりませんでした……。');
+                authorEdits.delete(userId);
+                return;
+            }
+
+            const oldAuthor = artwork.author;
+            artwork.author = newAuthor;
+
+            await fs.writeFile(
+                DATA_FILE,
+                JSON.stringify(artworks, null, 2),
+                'utf8'
+            );
+
+            authorEdits.delete(userId);
+
+            await message.reply(
+                `作品の作者を変更しました！\n\n` +
+                `作品：${artwork.title}\n` +
+                `変更前：${oldAuthor}\n` +
+                `変更後：${newAuthor}`
+            );
+
+            console.log(
+                `作者を変更しました：${artwork.title} / ${oldAuthor} → ${newAuthor}`
+            );
+
+        } catch (error) {
+            console.error(error);
+            await message.reply('作者の変更に失敗しました……。');
+        }
+
+        return;
+    }
+
+
+    // タイトル変更待ちの場合
+    const titleEdit = titleEdits.get(userId);
+
+    if (titleEdit) {
+        const newTitle = message.content.trim();
+
+        if (!newTitle || newTitle.length > 100) {
+            await message.reply('タイトルは1文字以上、100文字以内でお願いしますね。');
+            return;
+        }
+
+        try {
+            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const artworks = JSON.parse(data);
+
+            const artwork = artworks.find(
+                item => item.id === titleEdit.artworkId
+            );
+
+            if (!artwork) {
+                await message.reply('変更する作品が見つかりませんでした……。');
+                titleEdits.delete(userId);
+                return;
+            }
+
+            const oldTitle = artwork.title;
+            artwork.title = newTitle;
+
+            await fs.writeFile(
+                DATA_FILE,
+                JSON.stringify(artworks, null, 2),
+                'utf8'
+            );
+
+            titleEdits.delete(userId);
+
+            await message.reply(
+                `作品タイトルを変更しました！\n\n` +
+                `変更前：${oldTitle}\n` +
+                `変更後：${newTitle}`
+            );
+
+        } catch (error) {
+            console.error(error);
+            await message.reply('タイトルの変更に失敗しました……。');
+        }
+
+        return;
+    }
+
+
+    // 作品説明文の入力待ちの場合
+    const descriptionEdit = descriptionEdits.get(userId);
+
+    if (descriptionEdit) {
+        const newDescription = message.content.trim();
+
+        if (!newDescription || newDescription.length > 1000) {
+            await message.reply('紹介文は1文字以上、1000文字以内でお願いしますね。');
+            return;
+        }
+
+        try {
+            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const artworks = JSON.parse(data);
+
+            const artwork = artworks.find(
+                item => item.id === descriptionEdit.artworkId
+            );
+
+            if (!artwork) {
+                await message.reply('対象の作品が見つかりませんでした……。');
+                descriptionEdits.delete(userId);
+                return;
+            }
+
+            artwork.description = newDescription;
+
+            await fs.writeFile(
+                DATA_FILE,
+                JSON.stringify(artworks, null, 2),
+                'utf8'
+            );
+
+            descriptionEdits.delete(userId);
+
+            await message.reply(
+                `紹介文を追加しました！\n\n` +
+                `**作品：** ${artwork.title}\n` +
+                `**紹介文：** ${newDescription}`
+            );
+
+        } catch (error) {
+            console.error(error);
+            await message.reply('紹介文の保存に失敗しました……。');
+        }
+
+        return;
+    }
+
+
+    const registration = registrations.get(userId);
+
+    if (!registration) return;
+
+    // 画像を受け取る
+    if (registration.stage === 'image') {
+
+        const attachment = message.attachments.first();
+
+        if (!attachment) {
+            await message.reply('画像を添付して送ってください！');
+            return;
+        }
+
+        if (!attachment.contentType?.startsWith('image/')) {
+            await message.reply('画像ファイルを送ってください！');
+            return;
+        }
+
+        if (attachment.size > 10 * 1024 * 1024) {
+            await message.reply('画像は10MB以下にしてください！');
+            return;
+        }
+
+        const extensions = {
+            'image/png': '.png',
+            'image/jpeg': '.jpg',
+            'image/gif': '.gif',
+            'image/webp': '.webp'
+        };
+
+        const extension = extensions[attachment.contentType];
+
+        if (!extension) {
+            await message.reply('PNG、JPG、GIF、WEBP形式に対応しています！');
+            return;
+        }
+
+        try {
+            await fs.mkdir(UPLOAD_DIR, { recursive: true });
+
+            const response = await fetch(attachment.url);
+
+            if (!response.ok) {
+                throw new Error('画像の取得に失敗しました');
+            }
+
+            const imageBuffer = Buffer.from(
+                await response.arrayBuffer()
+            );
+
+            const fileName = `${randomUUID()}${extension}`;
+
+            await fs.writeFile(
+                path.join(UPLOAD_DIR, fileName),
+                imageBuffer
+            );
+
+            registration.imageFile = fileName;
+            registration.stage = 'title';
+
+            await message.reply(
+                '画像を保存しました！\n次に作品のタイトルを送ってください！'
+            );
+
+        } catch (error) {
+            console.error(error);
+            await message.reply('画像の保存に失敗しました。もう一度試してください！');
+        }
+
+        return;
+    }
+
+
+// 新しい作者名を受け取る
+if (registration.stage === 'authorName') {
+
+    const author = message.content.trim();
+
+    if (!author) {
+        await message.reply('作者名を入力してください！');
+        return;
+    }
+
+    if (author.length > 100) {
+        await message.reply('作者名は100文字以内でお願いします！');
+        return;
+    }
+
+    try {
+        // 同じ名前の作者がすでに登録されていないか確認
+        const authors = await getAuthors();
+
+        const existingAuthor = authors.find(
+            name => name.toLowerCase() === author.toLowerCase()
+        );
+
+        const finalAuthor = existingAuthor || author;
+
+        // 作品を保存
+        const result = await saveArtwork(
+            registration,
+            finalAuthor,
+            message.author
+        );
+
+        await message.reply(
+            `🎉 作品登録完了！\n\n` +
+            `タイトル：${result.artwork.title}\n` +
+            `作者：${result.artwork.author}\n` +
+            `登録者：${result.artwork.registeredBy}\n` +
+            `登録番号：${result.number}`
+        );
+
+        console.log(`作品を登録しました：${result.artwork.title}`);
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('作品情報の保存に失敗しました！');
+    }
+
+    return;
+}
+
+
+    // タイトルを受け取る
+    if (registration.stage === 'title') {
+
+        const title = message.content.trim();
+
+        if (!title) {
+            await message.reply('作品タイトルを入力してください！');
+            return;
+        }
+
+        if (title.length > 100) {
+            await message.reply('タイトルは100文字以内でお願いします！');
+            return;
+        }
+
+        try {
+            // 登録済みの作者一覧を取得
+            const authors = await getAuthors();
+
+            // 登録情報を一時保存
+            registration.title = title;
+            registration.authorOptions = authors.slice(0, 23);
+            registration.stage = 'author';
+
+            // 作者選択メニューを表示
+            await message.reply({
+                content:
+                    `タイトル「${title}」を受け付けました！\n\n` +
+                    `次に、この作品の作者を選んでください！`,
+                components: [
+                    createAuthorMenu(userId, registration.authorOptions)
+                ]
+            });
+
+        } catch (error) {
+            console.error(error);
+            await message.reply('作者一覧の読み込みに失敗しました！');
+        }
+
+        return;
+    }
+
+});
+
+// 作品を保存する共通処理
+const saveArtwork = async (registration, author, user) => {
+
+    let artworks = [];
+
+    try {
+        const data = await fs.readFile(DATA_FILE, 'utf8');
+        artworks = JSON.parse(data);
+    } catch (error) {
+        if (error.code !== 'ENOENT') {
+            throw error;
+        }
+    }
+
+    const artwork = {
+        id: randomUUID(),
+        title: registration.title,
+        author: author,
+        registeredBy: user.globalName || user.username,
+        registeredById: user.id,
+        createdAt: new Date().toISOString(),
+        imageFile: registration.imageFile
+    };
+
+    artworks.push(artwork);
+
+    await fs.mkdir(path.dirname(DATA_FILE), { recursive: true });
+
+    await fs.writeFile(
+        DATA_FILE,
+        JSON.stringify(artworks, null, 2),
+        'utf8'
+    );
+
+    registrations.delete(user.id);
+
+    return {
+        artwork: artwork,
+        number: artworks.length
+    };
+};
+
+// 作者選択メニューの処理
+client.on('interactionCreate', async (interaction) => {
+
+    // セレクトメニュー以外は無視
+    if (!interaction.isStringSelectMenu()) return;
+
+    // 作者選択メニュー以外は無視
+    if (!interaction.customId.startsWith('author_select_')) return;
+
+    // 操作したユーザーの登録情報を取得
+    const userId = interaction.user.id;
+    const registration = registrations.get(userId);
+
+    if (!registration || registration.stage !== 'author') {
+        await interaction.reply({
+            content: 'この作品登録はすでに終了しているようです！',
+            ephemeral: true
+        });
+        return;
+    }
+
+    // Discordに先に応答してタイムアウトを防ぐ
+await interaction.deferUpdate();
+
+    const selected = interaction.values[0];
+
+    // 自分を作者に選択
+    if (selected === 'self') {
+        registration.author =
+            interaction.user.globalName || interaction.user.username;
+    }
+
+    // 登録済みの作者を選択
+    else if (selected.startsWith('author_')) {
+        const index = Number(selected.replace('author_', ''));
+        registration.author = registration.authorOptions[index];
+
+        if (!registration.author) {
+            await interaction.reply({
+                content: '作者情報を取得できませんでした。もう一度登録してください！',
+                ephemeral: true
+            });
+            return;
+        }
+    }
+
+    // 新しい作者を選択
+    else if (selected === 'new') {
+        registration.stage = 'authorName';
+
+        await interaction.editReply({
+            content: '新しい作者名を入力してください！',
+            components: []
+        });
+
+        return;
+    }
+
+    // 作者を確定して登録
+    else {
+        await interaction.reply({
+            content: '選択内容を認識できませんでした！',
+            ephemeral: true
+        });
+        return;
+    }
+
+    // 登録処理へ進む
+    // 作者を確定して作品を保存
+try {
+    const result = await saveArtwork(
+        registration,
+        registration.author,
+        interaction.user
+    );
+
+    await interaction.editReply({
+        content:
+            `🎉 作品登録完了！\n\n` +
+            `タイトル：${result.artwork.title}\n` +
+            `作者：${result.artwork.author}\n` +
+            `登録者：${result.artwork.registeredBy}\n` +
+            `登録番号：${result.number}`,
+        components: []
+    });
+
+    console.log(`作品を登録しました：${result.artwork.title}`);
+
+} catch (error) {
+    console.error(error);
+
+    await interaction.editReply({
+        content: '作品情報の保存に失敗しました！',
+        components: []
+    });
+}
+
+});
+
+// Discordにログイン
+client.login(process.env.DISCORD_TOKEN);

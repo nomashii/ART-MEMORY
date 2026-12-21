@@ -567,6 +567,23 @@ const parseEnvText = (text) => {
     return env;
 };
 
+// SUPABASE_URL は https://〇〇.supabase.co の形が正しい。
+// ダッシュボードの Data API のURL（末尾に /rest/v1 が付いた形）を
+// そのまま貼ってしまうと、リクエスト先が .../rest/v1/rest/v1/... に
+// なって HTTP 404（PGRST125）になるため、末尾の /rest/v1 や / を
+// 取り除いてから使う。
+const SUPABASE_URL_HINT =
+    'SUPABASE_URL は https://〇〇.supabase.co の形にしてください' +
+    '（末尾に /rest/v1 が付いた Data API のURLではありません）';
+
+const normalizeSupabaseUrl = (rawUrl) => {
+    let url = (rawUrl || '').trim().replace(/\/+$/, '');
+    // /rest/v1 以降が付いていたら、そこから後ろを取り除く
+    // （/auth/v1・/storage/v1 の形で貼られた場合も同様）
+    url = url.replace(/\/(rest|auth|storage)\/v1(\/.*)?$/, '');
+    return url.replace(/\/+$/, '');
+};
+
 const loadSupabaseConfig = async (baseDir) => {
     let fileEnv = {};
     try {
@@ -575,18 +592,20 @@ const loadSupabaseConfig = async (baseDir) => {
     } catch (error) {
         if (error.code !== 'ENOENT') throw error;
     }
-    const url = (process.env.SUPABASE_URL || fileEnv.SUPABASE_URL || '')
-        .replace(/\/+$/, '');
+    const url = normalizeSupabaseUrl(
+        process.env.SUPABASE_URL || fileEnv.SUPABASE_URL || '');
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY ||
         fileEnv.SUPABASE_SERVICE_ROLE_KEY || '';
     if (!url || !serviceRoleKey) {
         throw new Error(
             '.env に SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が必要です。' +
-            'SUPABASE_SETUP.md の手順で追記してください' +
+            'SUPABASE_SETUP.md の手順で追記してください。' +
+            `${SUPABASE_URL_HINT}。` +
             '（キーはチャットやGitHubに貼らないでください）');
     }
     if (!/^https:\/\//.test(url)) {
-        throw new Error('SUPABASE_URL は https:// で始まるURLにしてください');
+        throw new Error(
+            `SUPABASE_URL は https:// で始まるURLにしてください。${SUPABASE_URL_HINT}`);
     }
     return { url, serviceRoleKey };
 };
@@ -594,6 +613,7 @@ const loadSupabaseConfig = async (baseDir) => {
 // ---------- Supabase REST（--apply のときだけ使う） ----------
 
 const createSupabaseClient = (config, fetchImpl = fetch) => {
+    config = { ...config, url: normalizeSupabaseUrl(config.url) };
     const headers = {
         apikey: config.serviceRoleKey,
         Authorization: `Bearer ${config.serviceRoleKey}`
@@ -609,7 +629,9 @@ const createSupabaseClient = (config, fetchImpl = fetch) => {
             // レスポンス本文は出すが、キー等の秘密情報は含めない
             throw new Error(
                 `Supabaseへの${method} ${urlPath} が失敗しました` +
-                `（HTTP ${response.status}）: ${text.slice(0, 500)}`);
+                `（HTTP ${response.status}）: ${text.slice(0, 500)}` +
+                `\n.env の ${SUPABASE_URL_HINT}。` +
+                '設定が合っているか確認してください');
         }
         return { status: response.status, headers: response.headers, text };
     };
@@ -851,6 +873,7 @@ module.exports = {
     buildPlan,
     buildReport,
     parseEnvText,
+    normalizeSupabaseUrl,
     loadSupabaseConfig,
     createSupabaseClient,
     checkExistingArtworkOrder,

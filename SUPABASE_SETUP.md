@@ -45,6 +45,9 @@ SUPABASE_SERVICE_ROLE_KEY=ここにservice_roleキー
 DATA_BACKEND=json
 ```
 
+- `SUPABASE_URL` は `https://〇〇.supabase.co` の形です。末尾に `/rest/v1` が
+  付いた Data API のURLではありません（移行スクリプトは `/rest/v1` 付きでも
+  自動で取り除いて使います）。
 - `DATA_BACKEND=json` の間は今まで通りJSON保存で動きます。Supabaseへ切り替えるのは後の段階です。
 - キーを貼るのはこの `.env` だけです。チャットには貼らないでください。
 

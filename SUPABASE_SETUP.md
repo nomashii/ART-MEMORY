@@ -52,3 +52,52 @@ DATA_BACKEND=json
 
 Botを再起動して、いつも通り「志乃、メニューだして！」などが動けば第1段階は完了です。
 次の段階（移行スクリプト）で、今のJSONデータをSupabaseへ移します。
+
+---
+
+# 移行・第2段階（移行スクリプト＋件数照合）
+
+今のJSONデータ（`data/*.json`）と画像（`uploads/`）をSupabaseへ移すスクリプト
+`scripts/migrate-to-supabase.js` の使い方です。この段階でもBotはまだJSON保存のまま
+（`DATA_BACKEND=json`）で、読み取りの切り替えは第3段階で行います。
+
+## 安全の仕組み
+
+- **既定は dry-run（読み取り専用）** です。何も変更せず、件数と関連付けの
+  整合性（存在しないID参照、重複UUID、画像の欠落など）を日本語レポートで出します。
+  Supabaseへも接続しません。
+- エラーが1件でもあれば、`--apply` でも投入しません。レポートを見て対処を決めてください
+  （勝手にJSONを直さないでください）。
+- `--apply` のときだけ、`.env` の `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` で
+  REST経由で投入します。キーはログに出ません。
+- 既存UUIDをそのまま使い、作品番号はJSONの並び順に `seq` へ採番します。
+  再実行しても重複しません（upsert）。Supabase側の行は削除しません。
+  JSONに無い行が残っている場合は、投入後の件数照合で知らせます。
+- 画像は非公開バケット `artwork-images` の `artworks/<作品UUID>.<拡張子>` へ
+  アップロードします。参照されていない孤立画像は移行しません（警告で知らせます）。
+
+## 手順
+
+1. **バックアップを取る。** Botフォルダの `data/` と `uploads/` をフォルダごと
+   コピーして保管します（例: `data-backup-20261221/`）。Botは止めておくのが安全です。
+2. 第1段階の手順（プロジェクト作成、SQL実行、バケット確認、`.env` 追記）が
+   済んでいることを確認します。dry-runだけなら済んでいなくてもできます。
+3. Botフォルダで dry-run します（何も変更されません）。
+
+   ```powershell
+   node scripts/migrate-to-supabase.js
+   ```
+
+   レポートの件数が普段の感覚と合っているか、エラー・警告がないか確認します。
+   レポートをファイルに残したい場合は `--report migration-report.txt` を付けます。
+4. エラーが出たら、内容を確認して対処を決めます。
+5. 問題なければ投入します。
+
+   ```powershell
+   node scripts/migrate-to-supabase.js --apply
+   ```
+
+6. 投入後の件数照合がすべて ✓ になっているか確認します。
+   Supabaseダッシュボードの Table Editor / Storage でも件数と画像を目視確認します。
+7. `data/` と `uploads/` は消さずに保管します。途中で失敗しても、原因を直して
+   再実行すれば大丈夫です（upsertなので重複しません）。

@@ -1,4 +1,3 @@
-
 require('dotenv').config();
 
 const {
@@ -29,6 +28,7 @@ const characterDetailSelections = new Map();
 const characterArtworkSelections = new Map();
 const characterRenameSelections = new Map();
 const characterAliasAddSelections = new Map();
+const characterAliasRemoveSelections = new Map();
 
 // 名前の表記揺れを整える
 const normalizeName = (name) => {
@@ -37,6 +37,17 @@ const normalizeName = (name) => {
         .trim()
         .replace(/\s+/g, ' ')
         .toLowerCase();
+};
+
+// 候補選択の番号入力を読み取る（全角数字「１」なども受け付ける）
+const parseSelectionNumber = (answer) => {
+    const normalizedAnswer = answer.normalize('NFKC').trim();
+
+    if (!/^\d+$/.test(normalizedAnswer)) {
+        return null;
+    }
+
+    return Number(normalizedAnswer);
 };
 
 // 元ネタ一覧を読み込む
@@ -1074,6 +1085,37 @@ const removeCharacterAlias = async (characterId, alias) => {
     };
 };
 
+
+// キャラクターの別名削除を実行し、結果の表示文を作る
+const executeCharacterAliasRemove = async (character, alias) => {
+    if (normalizeName(alias) === normalizeName(character.name)) {
+        return (
+            `「${alias}」は、キャラクター「${character.name}」の` +
+            '正式名称です！\n' +
+            '正式名称は別名として削除できませんよ。' +
+            '名前を変えたい場合は、名前変更で教えてくださいね。\n\n' +
+            `別名一覧：${(character.aliases || []).join('、') || 'なし'}`
+        );
+    }
+
+    const result = await removeCharacterAlias(character.id, alias);
+
+    if (!result.removed) {
+        return (
+            `「${alias}」という別名は、キャラクター` +
+            `「${result.character.name}」に登録されていません！\n\n` +
+            `別名一覧：${(result.character.aliases || []).join('、') || 'なし'}`
+        );
+    }
+
+    return (
+        '別名を削除しました！\n\n' +
+        `👤 キャラクター：${result.character.name}\n` +
+        `🔖 削除した別名：${result.removedAlias}\n` +
+        `別名一覧：${(result.character.aliases || []).join('、') || 'なし'}`
+    );
+};
+
 // 元ネタを削除する
 const deleteRelatedWork = async (relatedWorkId) => {
     const usage = await checkRelatedWorkUsage(relatedWorkId);
@@ -1345,7 +1387,7 @@ if (characterRegistration) {
         }
 
         // 番号で既存キャラクターを選択
-        const selectedNumber = Number(answer);
+        const selectedNumber = parseSelectionNumber(answer);
 
         if (
             !Number.isInteger(selectedNumber) ||
@@ -1491,8 +1533,9 @@ return;
             return;
         }
 
-        if (/^\d+$/.test(answer)) {
-            const selectedNumber = Number(answer);
+        const selectedNumber = parseSelectionNumber(answer);
+
+        if (selectedNumber !== null) {
 
             if (
                 selectedNumber < 1 ||
@@ -1544,8 +1587,9 @@ return;
             return;
         }
 
-        if (/^\d+$/.test(answer)) {
-            const selectedNumber = Number(answer);
+        const selectedNumber = parseSelectionNumber(answer);
+
+        if (selectedNumber !== null) {
 
             if (
                 selectedNumber < 1 ||
@@ -1600,8 +1644,9 @@ return;
             return;
         }
 
-        if (/^\d+$/.test(answer)) {
-            const selectedNumber = Number(answer);
+        const selectedNumber = parseSelectionNumber(answer);
+
+        if (selectedNumber !== null) {
 
             if (
                 selectedNumber < 1 ||
@@ -1652,8 +1697,9 @@ return;
             return;
         }
 
-        if (/^\d+$/.test(answer)) {
-            const selectedNumber = Number(answer);
+        const selectedNumber = parseSelectionNumber(answer);
+
+        if (selectedNumber !== null) {
 
             if (
                 selectedNumber < 1 ||
@@ -1684,6 +1730,58 @@ return;
                 console.error(error);
                 await message.reply(
                     'キャラクターへの別名追加に失敗しました……。'
+                );
+            }
+
+            return;
+        }
+    }
+
+    // キャラクター別名削除の候補選択待ち
+    const characterAliasRemoveSelection =
+        characterAliasRemoveSelections.get(userId);
+
+    if (characterAliasRemoveSelection) {
+        const answer = message.content.trim();
+
+        if (answer === 'キャンセル' || answer === 'やめる') {
+            characterAliasRemoveSelections.delete(userId);
+            await message.reply('分かりました！キャンセルしますね。');
+            return;
+        }
+
+        const selectedNumber = parseSelectionNumber(answer);
+
+        if (selectedNumber !== null) {
+            if (
+                selectedNumber < 1 ||
+                selectedNumber >
+                    characterAliasRemoveSelection.candidates.length
+            ) {
+                await message.reply(
+                    `候補は1〜${characterAliasRemoveSelection.candidates.length}番です。` +
+                    '番号で選んでくださいね！'
+                );
+                return;
+            }
+
+            const selectedCharacter =
+                characterAliasRemoveSelection
+                    .candidates[selectedNumber - 1];
+
+            characterAliasRemoveSelections.delete(userId);
+
+            try {
+                await message.reply(
+                    await executeCharacterAliasRemove(
+                        selectedCharacter,
+                        characterAliasRemoveSelection.alias
+                    )
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply(
+                    'キャラクターの別名削除に失敗しました……。'
                 );
             }
 
@@ -2025,6 +2123,87 @@ if (
     } catch (error) {
         console.error(error);
         await message.reply('キャラクターへの別名追加に失敗しました……。');
+    }
+
+    return;
+}
+
+// キャラクターの別名を削除
+// 元ネタ別名削除の判定に吸われないよう、それより先に判定する
+if (
+    (commandText.includes('キャラクター') ||
+        commandText.includes('キャラ')) &&
+    commandText.includes('別名') &&
+    (commandText.includes('削除') ||
+        commandText.includes('消して'))
+) {
+    try {
+        const nameMatches = [
+            ...commandText.matchAll(/[「『“"](.+?)[」』”"]/g)
+        ];
+
+        if (nameMatches.length < 2) {
+            await message.reply(
+                'キャラクター名と削除する別名を、それぞれ「」で囲んで教えてくださいね！\n' +
+                '例：「しの、キャラクター『○○』の別名『△△』を削除して」'
+            );
+            return;
+        }
+
+        const characterName = nameMatches[0][1].trim();
+        const alias = nameMatches[1][1].trim();
+
+        const matches = await findCharacters(characterName);
+
+        if (matches.length === 0) {
+            await message.reply(
+                `「${characterName}」というキャラクターは見つかりませんでした……。\n` +
+                '名前や別名を確認してみてくださいね。'
+            );
+            return;
+        }
+
+        if (matches.length > 1) {
+            const candidates = [];
+
+            for (const [index, character] of matches.entries()) {
+                const works = await getRelatedWorksByCharacter(
+                    character.id
+                );
+
+                candidates.push(
+                    `${index + 1}. **${character.name}**\n` +
+                    `   元ネタ：${works.map(work => work.name).join('、') || '未設定'}\n` +
+                    `   別名：${(character.aliases || []).join('、') || 'なし'}`
+                );
+            }
+
+            characterAliasRemoveSelections.set(userId, {
+                candidates: matches.map(character => ({
+                    id: character.id,
+                    name: character.name,
+                    aliases: character.aliases || []
+                })),
+                alias: alias
+            });
+
+            await message.reply(
+                `「${characterName}」という名前のキャラクターが複数見つかりました！\n\n` +
+                `${candidates.join('\n\n')}\n\n` +
+                `どのキャラクターの別名「${alias}」を削除しますか？` +
+                '番号で選んでくださいね！\n' +
+                '（やめる場合は「キャンセル」と送ってください）'
+            );
+            return;
+        }
+
+        await message.reply(
+            await executeCharacterAliasRemove(matches[0], alias)
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('キャラクターの別名削除に失敗しました……。');
     }
 
     return;

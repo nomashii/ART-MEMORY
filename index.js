@@ -27,6 +27,7 @@ const authorEdits = new Map();
 const characterRegistrations = new Map();
 const characterDetailSelections = new Map();
 const characterArtworkSelections = new Map();
+const characterRenameSelections = new Map();
 
 // 名前の表記揺れを整える
 const normalizeName = (name) => {
@@ -775,19 +776,6 @@ const renameCharacter = async (characterId, newName) => {
         throw new Error('新しいキャラクター名が空です。');
     }
 
-    const matches = await findCharacters(newName);
-
-    const otherMatches = matches.filter(
-        character => character.id !== characterId
-    );
-
-    if (otherMatches.length > 0) {
-        return {
-            renamed: false,
-            matches: otherMatches
-        };
-    }
-
     const formattedName = newName
         .normalize('NFKC')
         .trim()
@@ -801,6 +789,40 @@ const renameCharacter = async (characterId, newName) => {
         };
     }
 
+    // 重複判定は「同じ元ネタ内での衝突」だけを防ぐ。
+    // 関連元ネタが異なる同名キャラクター（別人）は許容する。
+    // 元ネタ未設定同士は同じ範囲とみなして衝突として扱う。
+    const matches = await findCharacters(newName);
+
+    const otherMatches = matches.filter(
+        character => character.id !== characterId
+    );
+
+    const targetWorkIds = target.relatedWorkIds || [];
+
+    const collidingMatches = otherMatches.filter(character => {
+        const workIds = character.relatedWorkIds || [];
+
+        if (targetWorkIds.length === 0 && workIds.length === 0) {
+            return true;
+        }
+
+        return workIds.some(workId =>
+            targetWorkIds.includes(workId)
+        );
+    });
+
+    if (collidingMatches.length > 0) {
+        return {
+            renamed: false,
+            matches: collidingMatches
+        };
+    }
+
+    const sameNameOthers = otherMatches.filter(
+        character => !collidingMatches.includes(character)
+    );
+
     target.name = formattedName;
 
     // 新しい正式名称が自分の別名にも登録されていた場合は整理する
@@ -812,8 +834,53 @@ const renameCharacter = async (characterId, newName) => {
 
     return {
         renamed: true,
-        character: target
+        character: target,
+        sameNameOthers: sameNameOthers
     };
+};
+
+// キャラクター名変更を実行し、結果の表示文を作る
+const executeCharacterRename = async (character, newName) => {
+    const oldName = character.name;
+    const result = await renameCharacter(character.id, newName);
+
+    if (!result.renamed) {
+        if (result.unchanged) {
+            return '指定された名前は、現在のキャラクター名と同じです！';
+        }
+
+        const candidates = [];
+
+        for (const match of result.matches) {
+            const works = await getRelatedWorksByCharacter(match.id);
+            candidates.push(
+                `・${match.name}` +
+                `（元ネタ：${works.map(work => work.name).join('、') || '未設定'}）`
+            );
+        }
+
+        return (
+            `「${newName}」は同じ元ネタの別のキャラクターで` +
+            '既に使用されています！\n\n' +
+            candidates.join('\n') +
+            '\n\n同じ元ネタ内では同名にできないので、' +
+            '別の名前を教えてくださいね。'
+        );
+    }
+
+    let message =
+        'キャラクターの名前を変更しました！\n\n' +
+        `変更前：${oldName}\n` +
+        `変更後：${result.character.name}\n` +
+        `登録ID：${result.character.id}`;
+
+    if (result.sameNameOthers?.length > 0) {
+        message +=
+            '\n\n※別の元ネタに同名のキャラクターがいますが、' +
+            '別人として区別して登録しています。';
+    }
+
+    return message;
 };
 
 // 元ネタの別名を削除する
@@ -1413,6 +1480,58 @@ return;
         }
     }
 
+    // キャラクター名変更の候補選択待ち
+    const characterRenameSelection =
+        characterRenameSelections.get(userId);
+
+    if (characterRenameSelection) {
+        const answer = message.content.trim();
+
+        if (answer === 'キャンセル' || answer === 'やめる') {
+            characterRenameSelections.delete(userId);
+            await message.reply('分かりました！キャンセルしますね。');
+            return;
+        }
+
+        if (/^\d+$/.test(answer)) {
+            const selectedNumber = Number(answer);
+
+            if (
+                selectedNumber < 1 ||
+                selectedNumber >
+                    characterRenameSelection.candidates.length
+            ) {
+                await message.reply(
+                    `候補は1〜${characterRenameSelection.candidates.length}番です。` +
+                    '番号で選んでくださいね！'
+                );
+                return;
+            }
+
+            const selectedCharacter =
+                characterRenameSelection
+                    .candidates[selectedNumber - 1];
+
+            characterRenameSelections.delete(userId);
+
+            try {
+                await message.reply(
+                    await executeCharacterRename(
+                        selectedCharacter,
+                        characterRenameSelection.newName
+                    )
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply(
+                    'キャラクターの名前変更に失敗しました……。'
+                );
+            }
+
+            return;
+        }
+    }
+
     // 志乃への呼びかけを認識
     const shinoPattern = /^(琴真\s*志乃|志乃|シノ|しの)(?:さん|ちゃん|様)?[、,\s　!！:：]/;
     let commandText = message.content;
@@ -1842,6 +1961,85 @@ if (
     } catch (error) {
         console.error(error);
         await message.reply('別名の追加に失敗しました！');
+    }
+
+    return;
+}
+
+// キャラクターの名前を変更
+if (
+    (commandText.includes('キャラクター') ||
+        commandText.includes('キャラ')) &&
+    ((commandText.includes('名前') &&
+        (commandText.includes('変更') ||
+            commandText.includes('変えて'))) ||
+        commandText.includes('改名'))
+) {
+    try {
+        const nameMatches = [
+            ...commandText.matchAll(/[「『“"](.+?)[」』”"]/g)
+        ];
+
+        if (nameMatches.length < 2) {
+            await message.reply(
+                '変更前と変更後のキャラクター名を、それぞれ「」で囲んで教えてくださいね！\n' +
+                '例：「しの、キャラクター『○○』の名前を『△△』に変更して」'
+            );
+            return;
+        }
+
+        const oldName = nameMatches[0][1].trim();
+        const newName = nameMatches[1][1].trim();
+
+        const matches = await findCharacters(oldName);
+
+        if (matches.length === 0) {
+            await message.reply(
+                `「${oldName}」というキャラクターは見つかりませんでした……。\n` +
+                '名前や別名を確認してみてくださいね。'
+            );
+            return;
+        }
+
+        if (matches.length > 1) {
+            const candidates = [];
+
+            for (const [index, character] of matches.entries()) {
+                const works = await getRelatedWorksByCharacter(
+                    character.id
+                );
+
+                candidates.push(
+                    `${index + 1}. **${character.name}**\n` +
+                    `   元ネタ：${works.map(work => work.name).join('、') || '未設定'}`
+                );
+            }
+
+            characterRenameSelections.set(userId, {
+                candidates: matches.map(character => ({
+                    id: character.id,
+                    name: character.name
+                })),
+                newName: newName
+            });
+
+            await message.reply(
+                `「${oldName}」という名前のキャラクターが複数見つかりました！\n\n` +
+                `${candidates.join('\n\n')}\n\n` +
+                `どのキャラクターの名前を「${newName}」に変更しますか？` +
+                '番号で選んでくださいね！\n' +
+                '（やめる場合は「キャンセル」と送ってください）'
+            );
+            return;
+        }
+
+        await message.reply(
+            await executeCharacterRename(matches[0], newName)
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('キャラクターの名前変更に失敗しました……。');
     }
 
     return;

@@ -28,6 +28,7 @@ const characterRegistrations = new Map();
 const characterDetailSelections = new Map();
 const characterArtworkSelections = new Map();
 const characterRenameSelections = new Map();
+const characterAliasAddSelections = new Map();
 
 // 名前の表記揺れを整える
 const normalizeName = (name) => {
@@ -289,26 +290,78 @@ const addCharacterAlias = async (characterId, alias) => {
         throw new Error('別名が空です。');
     }
 
-    const existing = await findCharacters(alias);
+    const formattedAlias = alias
+        .normalize('NFKC')
+        .trim()
+        .replace(/\s+/g, ' ');
 
-    if (existing.length > 0) {
+    // 自分自身の正式名称と同じ場合は追加しない
+    if (normalizeName(target.name) === normalizedAlias) {
         return {
             added: false,
-            matches: existing
+            sameAsName: true,
+            character: target
         };
     }
 
+    // 自分自身の既存別名と同じ場合は追加しない
+    const alreadyAlias = (target.aliases || []).some(
+        savedAlias => normalizeName(savedAlias) === normalizedAlias
+    );
+
+    if (alreadyAlias) {
+        return {
+            added: false,
+            alreadyAlias: true,
+            character: target
+        };
+    }
+
+    // 重複判定は名前変更と同じく「同じ元ネタ内での衝突」だけを防ぐ。
+    // 関連元ネタが異なる同名キャラクター（別人）は許容する。
+    // 元ネタ未設定同士は同じ範囲とみなして衝突として扱う。
+    const matches = await findCharacters(alias);
+
+    const otherMatches = matches.filter(
+        character => character.id !== characterId
+    );
+
+    const targetWorkIds = target.relatedWorkIds || [];
+
+    const collidingMatches = otherMatches.filter(character => {
+        const workIds = character.relatedWorkIds || [];
+
+        if (targetWorkIds.length === 0 && workIds.length === 0) {
+            return true;
+        }
+
+        return workIds.some(workId =>
+            targetWorkIds.includes(workId)
+        );
+    });
+
+    if (collidingMatches.length > 0) {
+        return {
+            added: false,
+            matches: collidingMatches
+        };
+    }
+
+    const sameNameOthers = otherMatches.filter(
+        character => !collidingMatches.includes(character)
+    );
+
     target.aliases = target.aliases || [];
 
-    target.aliases.push(
-        alias.trim().normalize('NFKC').replace(/\s+/g, ' ')
-    );
+    target.aliases.push(formattedAlias);
 
     await saveCharacters(characters);
 
     return {
         added: true,
-        character: target
+        character: target,
+        alias: formattedAlias,
+        sameNameOthers: sameNameOthers
     };
 };
 
@@ -877,6 +930,60 @@ const executeCharacterRename = async (character, newName) => {
     if (result.sameNameOthers?.length > 0) {
         message +=
             '\n\n※別の元ネタに同名のキャラクターがいますが、' +
+            '別人として区別して登録しています。';
+    }
+
+    return message;
+};
+
+// キャラクターへの別名追加を実行し、結果の表示文を作る
+const executeCharacterAliasAdd = async (character, alias) => {
+    const result = await addCharacterAlias(character.id, alias);
+
+    if (!result.added) {
+        if (result.sameAsName) {
+            return (
+                `「${alias}」は、キャラクター「${character.name}」の` +
+                '正式名称と同じです！\n' +
+                '別名として追加する必要はありませんよ。'
+            );
+        }
+
+        if (result.alreadyAlias) {
+            return (
+                `「${alias}」は、既にキャラクター「${character.name}」の` +
+                '別名として登録されています！'
+            );
+        }
+
+        const candidates = [];
+
+        for (const match of result.matches) {
+            const works = await getRelatedWorksByCharacter(match.id);
+            candidates.push(
+                `・${match.name}` +
+                `（元ネタ：${works.map(work => work.name).join('、') || '未設定'}）`
+            );
+        }
+
+        return (
+            `「${alias}」は同じ元ネタの別のキャラクターで` +
+            '既に使用されています！\n\n' +
+            candidates.join('\n') +
+            '\n\n同じ元ネタ内では同じ名前・別名にできないので、' +
+            '別の別名を教えてくださいね。'
+        );
+    }
+
+    let message =
+        '別名を追加しました！\n\n' +
+        `👤 キャラクター：${result.character.name}\n` +
+        `🔖 追加した別名：${result.alias}\n` +
+        `別名一覧：${(result.character.aliases || []).join('、') || 'なし'}`;
+
+    if (result.sameNameOthers?.length > 0) {
+        message +=
+            '\n\n※別の元ネタに同じ名前・別名のキャラクターがいますが、' +
             '別人として区別して登録しています。';
     }
 
@@ -1532,6 +1639,58 @@ return;
         }
     }
 
+    // キャラクター別名追加の候補選択待ち
+    const characterAliasAddSelection =
+        characterAliasAddSelections.get(userId);
+
+    if (characterAliasAddSelection) {
+        const answer = message.content.trim();
+
+        if (answer === 'キャンセル' || answer === 'やめる') {
+            characterAliasAddSelections.delete(userId);
+            await message.reply('分かりました！キャンセルしますね。');
+            return;
+        }
+
+        if (/^\d+$/.test(answer)) {
+            const selectedNumber = Number(answer);
+
+            if (
+                selectedNumber < 1 ||
+                selectedNumber >
+                    characterAliasAddSelection.candidates.length
+            ) {
+                await message.reply(
+                    `候補は1〜${characterAliasAddSelection.candidates.length}番です。` +
+                    '番号で選んでくださいね！'
+                );
+                return;
+            }
+
+            const selectedCharacter =
+                characterAliasAddSelection
+                    .candidates[selectedNumber - 1];
+
+            characterAliasAddSelections.delete(userId);
+
+            try {
+                await message.reply(
+                    await executeCharacterAliasAdd(
+                        selectedCharacter,
+                        characterAliasAddSelection.alias
+                    )
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply(
+                    'キャラクターへの別名追加に失敗しました……。'
+                );
+            }
+
+            return;
+        }
+    }
+
     // 志乃への呼びかけを認識
     const shinoPattern = /^(琴真\s*志乃|志乃|シノ|しの)(?:さん|ちゃん|様)?[、,\s　!！:：]/;
     let commandText = message.content;
@@ -1791,6 +1950,85 @@ if (
     return;
 }
 
+
+// キャラクターに別名を追加
+// キャラクター登録・元ネタ別名追加の判定に吸われないよう、それらより先に判定する
+if (
+    (commandText.includes('キャラクター') ||
+        commandText.includes('キャラ')) &&
+    commandText.includes('別名') &&
+    (commandText.includes('追加') ||
+        commandText.includes('登録'))
+) {
+    try {
+        const nameMatches = [
+            ...commandText.matchAll(/[「『“"](.+?)[」』”"]/g)
+        ];
+
+        if (nameMatches.length < 2) {
+            await message.reply(
+                'キャラクター名と追加する別名を、それぞれ「」で囲んで教えてくださいね！\n' +
+                '例：「しの、キャラクター『○○』に別名『△△』を追加して」'
+            );
+            return;
+        }
+
+        const characterName = nameMatches[0][1].trim();
+        const alias = nameMatches[1][1].trim();
+
+        const matches = await findCharacters(characterName);
+
+        if (matches.length === 0) {
+            await message.reply(
+                `「${characterName}」というキャラクターは見つかりませんでした……。\n` +
+                '名前や別名を確認してみてくださいね。'
+            );
+            return;
+        }
+
+        if (matches.length > 1) {
+            const candidates = [];
+
+            for (const [index, character] of matches.entries()) {
+                const works = await getRelatedWorksByCharacter(
+                    character.id
+                );
+
+                candidates.push(
+                    `${index + 1}. **${character.name}**\n` +
+                    `   元ネタ：${works.map(work => work.name).join('、') || '未設定'}`
+                );
+            }
+
+            characterAliasAddSelections.set(userId, {
+                candidates: matches.map(character => ({
+                    id: character.id,
+                    name: character.name
+                })),
+                alias: alias
+            });
+
+            await message.reply(
+                `「${characterName}」という名前のキャラクターが複数見つかりました！\n\n` +
+                `${candidates.join('\n\n')}\n\n` +
+                `どのキャラクターに別名「${alias}」を追加しますか？` +
+                '番号で選んでくださいね！\n' +
+                '（やめる場合は「キャンセル」と送ってください）'
+            );
+            return;
+        }
+
+        await message.reply(
+            await executeCharacterAliasAdd(matches[0], alias)
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('キャラクターへの別名追加に失敗しました……。');
+    }
+
+    return;
+}
 
 // キャラクターを登録
 if (

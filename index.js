@@ -256,7 +256,7 @@ const createChoicePayload = (userId, content, choices, guardMap) => {
 
     return {
         content: content +
-            '\n\n下のボタンでも、文字の返信でも大丈夫ですよ！',
+            '\n\n下のボタンでも、文字の返信でも大丈夫ですよ。',
         components: rows
     };
 };
@@ -694,18 +694,18 @@ const executeTagRename = async (tag, newName) => {
     const result = await renameTag(tag.id, newName);
 
     if (!result.renamed && result.reason === 'same') {
-        return `「${tag.name}」は既にその名前です！`;
+        return `「${tag.name}」は既にその名前です。`;
     }
 
     if (!result.renamed && result.reason === 'duplicate') {
         return (
-            `「${newName}」というタグは既に登録されています！\n` +
+            `「${newName}」というタグは既に登録されています。\n` +
             '同じ名前のタグが2つできないよう、変更を中止しました。'
         );
     }
 
     return (
-        'タグの名前を変更しました！\n\n' +
+        'タグの名前を変更しました。\n\n' +
         `変更前：${result.oldName}\n` +
         `変更後：${result.tag.name}\n\n` +
         `このタグが付いた作品（${result.usageCount}件）との` +
@@ -724,7 +724,7 @@ const requestTagDeleteConfirmation = async (userId, tag) => {
 
     return createChoicePayload(userId,
         'このタグを削除しますか？\n' +
-        '削除すると元に戻せません！\n\n' +
+        '削除すると元に戻せません。\n\n' +
         `🏷️ 名前：${tag.name}\n` +
         `使用中の作品数：${artworks.length}件\n\n` +
         (artworks.length > 0
@@ -743,7 +743,7 @@ const executeTagDelete = async (tag) => {
     const result = await deleteTag(tag.id);
 
     return (
-        'タグを削除しました！\n\n' +
+        'タグを削除しました。\n\n' +
         `🏷️ 削除した名前：${result.tag.name}\n` +
         `🆔 登録ID：${result.tag.id}` +
         (result.removedCount > 0
@@ -759,7 +759,7 @@ const formatTagArtworksMessage = (tags, artworks) => {
 
     if (artworks.length === 0) {
         return (
-            `タグ「${tagNames}」が付いた作品はまだありません！\n` +
+            `タグ「${tagNames}」が付いた作品はまだありません。\n` +
             '作品にタグを追加すると、ここに表示されますよ。'
         );
     }
@@ -1359,7 +1359,7 @@ const formatCharacterDetailMessage = (details) => {
 const formatCharacterArtworksMessage = (character, artworks) => {
     if (artworks.length === 0) {
         return (
-            `「${character.name}」に関連付けられた作品はまだありません！\n` +
+            `「${character.name}」に関連付けられた作品はまだありません。\n` +
             '作品にキャラクターを関連付けると、ここに表示されますよ。'
         );
     }
@@ -1580,7 +1580,7 @@ const executeCharacterRename = async (character, newName) => {
 
     if (!result.renamed) {
         if (result.unchanged) {
-            return '指定された名前は、現在のキャラクター名と同じです！';
+            return '指定された名前は、現在のキャラクター名と同じです。';
         }
 
         const candidates = [];
@@ -1595,7 +1595,7 @@ const executeCharacterRename = async (character, newName) => {
 
         return (
             `「${newName}」は同じ元ネタの別のキャラクターで` +
-            '既に使用されています！\n\n' +
+            '既に使用されています。\n\n' +
             candidates.join('\n') +
             '\n\n同じ元ネタ内では同名にできないので、' +
             '別の名前を教えてくださいね。'
@@ -1603,7 +1603,7 @@ const executeCharacterRename = async (character, newName) => {
     }
 
     let message =
-        'キャラクターの名前を変更しました！\n\n' +
+        'キャラクターの名前を変更しました。\n\n' +
         `変更前：${oldName}\n` +
         `変更後：${result.character.name}\n` +
         `登録ID：${result.character.id}`;
@@ -1625,7 +1625,7 @@ const executeCharacterAliasAdd = async (character, alias) => {
         if (result.sameAsName) {
             return (
                 `「${alias}」は、キャラクター「${character.name}」の` +
-                '正式名称と同じです！\n' +
+                '正式名称と同じです。\n' +
                 '別名として追加する必要はありませんよ。'
             );
         }
@@ -1633,7 +1633,7 @@ const executeCharacterAliasAdd = async (character, alias) => {
         if (result.alreadyAlias) {
             return (
                 `「${alias}」は、既にキャラクター「${character.name}」の` +
-                '別名として登録されています！'
+                '別名として登録されています。'
             );
         }
 
@@ -1649,7 +1649,7 @@ const executeCharacterAliasAdd = async (character, alias) => {
 
         return (
             `「${alias}」は同じ元ネタの別のキャラクターで` +
-            '既に使用されています！\n\n' +
+            '既に使用されています。\n\n' +
             candidates.join('\n') +
             '\n\n同じ元ネタ内では同じ名前・別名にできないので、' +
             '別の別名を教えてくださいね。'
@@ -1657,7 +1657,7 @@ const executeCharacterAliasAdd = async (character, alias) => {
     }
 
     let message =
-        '別名を追加しました！\n\n' +
+        '別名を追加しました。\n\n' +
         `👤 キャラクター：${result.character.name}\n` +
         `🔖 追加した別名：${result.alias}\n` +
         `別名一覧：${(result.character.aliases || []).join('、') || 'なし'}`;
@@ -1761,7 +1761,7 @@ const executeCharacterAliasRemove = async (character, alias) => {
     if (normalizeName(alias) === normalizeName(character.name)) {
         return (
             `「${alias}」は、キャラクター「${character.name}」の` +
-            '正式名称です！\n' +
+            '正式名称です。\n' +
             '正式名称は別名として削除できませんよ。' +
             '名前を変えたい場合は、名前変更で教えてくださいね。\n\n' +
             `別名一覧：${(character.aliases || []).join('、') || 'なし'}`
@@ -1773,13 +1773,13 @@ const executeCharacterAliasRemove = async (character, alias) => {
     if (!result.removed) {
         return (
             `「${alias}」という別名は、キャラクター` +
-            `「${result.character.name}」に登録されていません！\n\n` +
+            `「${result.character.name}」に登録されていません。\n\n` +
             `別名一覧：${(result.character.aliases || []).join('、') || 'なし'}`
         );
     }
 
     return (
-        '別名を削除しました！\n\n' +
+        '別名を削除しました。\n\n' +
         `👤 キャラクター：${result.character.name}\n` +
         `🔖 削除した別名：${result.removedAlias}\n` +
         `別名一覧：${(result.character.aliases || []).join('、') || 'なし'}`
@@ -1790,7 +1790,7 @@ const executeCharacterAliasRemove = async (character, alias) => {
 const formatCharacterDeleteConfirmation = (character, relatedWorks) => {
     return (
         'このキャラクターを削除しますか？\n' +
-        '削除すると元に戻せません！\n\n' +
+        '削除すると元に戻せません。\n\n' +
         `👤 名前：${character.name}\n` +
         `📚 元ネタ：${relatedWorks.map(work => work.name).join('、') || '未設定'}\n` +
         `🔖 別名：${(character.aliases || []).join('、') || 'なし'}\n\n` +
@@ -1806,7 +1806,7 @@ const requestCharacterDeleteConfirmation = async (userId, character) => {
 
     if (usage.count > 0) {
         return (
-            `「${character.name}」は作品に関連付けられているため削除できません！\n\n` +
+            `「${character.name}」は作品に関連付けられているため削除できません。\n\n` +
             `関連作品数：${usage.count}件\n` +
             '先に作品との関連付けを解除してくださいね。'
         );
@@ -1833,14 +1833,14 @@ const executeCharacterDelete = async (character) => {
 
     if (!result.deleted) {
         return (
-            `「${character.name}」は作品に関連付けられているため削除できません！\n\n` +
+            `「${character.name}」は作品に関連付けられているため削除できません。\n\n` +
             `関連作品数：${result.count}件\n` +
             '先に作品との関連付けを解除してくださいね。'
         );
     }
 
     return (
-        'キャラクターを削除しました！\n\n' +
+        'キャラクターを削除しました。\n\n' +
         `👤 削除した名前：${result.character.name}\n` +
         `🆔 登録ID：${result.character.id}`
     );
@@ -1899,13 +1899,13 @@ const executeArtworkTags = async (userId, artwork, tagNames, action) => {
         });
 
         return createChoicePayload(userId,
-            'まだ登録されていないタグがあります！\n\n' +
+            'まだ登録されていないタグがあります。\n\n' +
             unregisteredNames.map(name => `・${name}`).join('\n') +
             (similarLines.length > 0
                 ? `\n\n${similarLines.join('\n')}`
                 : '') +
             '\n\n新しいタグとして登録して、作品に追加しますか？\n' +
-            '登録する場合は「登録する」、やめる場合は「キャンセル」と送ってくださいね！',
+            '登録する場合は「登録する」、やめる場合は「キャンセル」と送ってくださいね。',
             confirmationChoices('🏷️ 登録する', '登録する'),
             artworkTagConfirmations
         );
@@ -1952,7 +1952,7 @@ const executeArtworkTags = async (userId, artwork, tagNames, action) => {
     if (action === 'add') {
         if (addedNames.length > 0) {
             lines.push(
-                '作品にタグを追加しました！\n\n' +
+                '作品にタグを追加しました。\n\n' +
                 `🎨 作品：${artwork.title}\n` +
                 `🏷️ 追加したタグ：${addedNames.join('、')}`
             );
@@ -1961,13 +1961,13 @@ const executeArtworkTags = async (userId, artwork, tagNames, action) => {
         if (alreadyNames.length > 0) {
             lines.push(
                 `作品「${artwork.title}」には、既にタグ` +
-                `「${alreadyNames.join('、')}」が付いています！`
+                `「${alreadyNames.join('、')}」が付いています。`
             );
         }
     } else {
         if (removedNames.length > 0) {
             lines.push(
-                '作品からタグを外しました！\n\n' +
+                '作品からタグを外しました。\n\n' +
                 `🎨 作品：${artwork.title}\n` +
                 `🏷️ 外したタグ：${removedNames.join('、')}`
             );
@@ -1978,7 +1978,7 @@ const executeArtworkTags = async (userId, artwork, tagNames, action) => {
         if (missingNames.length > 0) {
             lines.push(
                 `作品「${artwork.title}」には、タグ` +
-                `「${missingNames.join('、')}」は付いていません！`
+                `「${missingNames.join('、')}」は付いていません。`
             );
         }
     }
@@ -2003,12 +2003,12 @@ const executeArtworkCharacterAdd = async (artwork, character) => {
         return (
             `作品「${result.artwork.title}」には、既に` +
             `キャラクター「${result.character.name}」` +
-            `（元ネタ：${workNames}）が関連付けられています！`
+            `（元ネタ：${workNames}）が関連付けられています。`
         );
     }
 
     return (
-        '作品にキャラクターを追加しました！\n\n' +
+        '作品にキャラクターを追加しました。\n\n' +
         `🎨 作品：${result.artwork.title}\n` +
         `👤 キャラクター：${result.character.name}\n` +
         `📚 元ネタ：${workNames}\n\n` +
@@ -2064,9 +2064,9 @@ const continueArtworkCharacterAdd = async (
 
         return createChoicePayload(userId,
             `「${characterName}」という名前のキャラクターが` +
-            `複数見つかりました！\n\n${candidates.join('\n\n')}\n\n` +
+            `複数見つかりました。\n\n${candidates.join('\n\n')}\n\n` +
             `どのキャラクターを作品「${artwork.title}」に` +
-            '追加しますか？番号で選んでくださいね！\n' +
+            '追加しますか？番号で選んでくださいね。\n' +
             '（やめる場合は「キャンセル」と送ってください）',
             candidateChoices(candidateLabels(candidates)),
             artworkCharacterAddSelections
@@ -2092,12 +2092,12 @@ const executeArtworkCharacterRemove = async (artwork, character) => {
             `作品「${result.artwork.title}」には、` +
             `キャラクター「${result.character.name}」` +
             `（元ネタ：${workNames}）は` +
-            '関連付けられていません！'
+            '関連付けられていません。'
         );
     }
 
     return (
-        '作品からキャラクターを解除しました！\n\n' +
+        '作品からキャラクターを解除しました。\n\n' +
         `🎨 作品：${result.artwork.title}\n` +
         `👤 キャラクター：${result.character.name}\n` +
         `📚 元ネタ：${workNames}\n\n` +
@@ -2153,9 +2153,9 @@ const continueArtworkCharacterRemove = async (
 
         return createChoicePayload(userId,
             `「${characterName}」という名前のキャラクターが` +
-            `複数見つかりました！\n\n${candidates.join('\n\n')}\n\n` +
+            `複数見つかりました。\n\n${candidates.join('\n\n')}\n\n` +
             `どのキャラクターを作品「${artwork.title}」から` +
-            '解除しますか？番号で選んでくださいね！\n' +
+            '解除しますか？番号で選んでくださいね。\n' +
             '（やめる場合は「キャンセル」と送ってください）',
             candidateChoices(candidateLabels(candidates)),
             artworkCharacterRemoveSelections
@@ -2395,6 +2395,222 @@ const createMenuButtons = () => {
 };
 
 // メニューボタン付きのメッセージを作る
+
+// ===== 琴真志乃の声 =====
+// 穏やかで礼儀正しく、文学的・知的な口調。古風すぎる言い回しや
+// 過剰な「〜でございます」は避け、日常会話は自然に。
+// 作品だけでなく作り手のことも忘れない、という軸をにじませる。
+const pickShinoLine = (lines) =>
+    lines[Math.floor(Math.random() * lines.length)];
+
+const SHINO_MENU_GREETINGS = [
+    'ART MEMORYのメニューです。\n' +
+    '知りたいカテゴリのボタンを押してくださいね。' +
+    '言い方を全部覚えなくても大丈夫ですよ。',
+    'はい、こちらがメニューです。\n' +
+    'カテゴリのボタンから選んでくださいね。' +
+    '言葉で伝えてくださっても、もちろん構いません。',
+    'お呼びでしょうか。ART MEMORYのメニューです。\n' +
+    '下のボタンから、したいことを選んでくださいね。'
+];
+
+const SHINO_NOT_UNDERSTOOD = [
+    'ごめんなさい、うまく聞き取れませんでした……。\n' +
+    'よかったら、下のボタンから選んでくださいね。',
+    '申し訳ありません。私の聞き取りが足りなかったようです。\n' +
+    '下のボタンから選んでいただけますか。',
+    'うまく受け取れませんでした。ごめんなさい。\n' +
+    '言葉を変えて伝えてくださるか、下のボタンをどうぞ。'
+];
+
+const SHINO_REGISTRATION_DONE = [
+    '作品を登録しました。大切に預かりますね。',
+    '登録が済みました。この作品も、作った方のことも、' +
+    'きちんと覚えておきます。',
+    'ありがとうございます。新しい作品を、記録に加えました。',
+    '登録しました。後から見返せるように、' +
+    'ここに残しておきますね。'
+];
+
+const SHINO_FAVORITE_ADDED = [
+    'お気に入りに加えました。',
+    'お気に入りに登録しました。何度でも見返してくださいね。',
+    '承知しました。お気に入りに入れておきます。'
+];
+
+// 隠し返答（イースターエッグ）
+// 通常のコマンド判定をすべて通過した後にだけ照合するので、
+// 既存コマンドを邪魔しない。引用符内の名前は判定から除く。
+const SHINO_HIDDEN_REPLIES = [
+    {
+        pattern: /お菓子|甘いもの|好きなもの|好物|スイーツ/,
+        lines: [
+            '甘いものは、好きですよ。新しいお菓子に出会うと、' +
+            'つい足を止めてしまいます。',
+            'お菓子の話ですか。……ふふ、少し嬉しくなってしまいますね。' +
+            '時代ごとに味も形も変わるのが、面白いところです。',
+            '好きなものは、お菓子でしょうか。美味しいものを前にすると、' +
+            'どうしても素直になってしまいます。'
+        ]
+    },
+    {
+        pattern: /目を開けて|目を開いて|目を閉じて|目、?開いて|目が閉じて/,
+        lines: [
+            '目は、普段は閉じているのが自然なのです。' +
+            '見えていないわけではありませんよ。',
+            'ふふ、気になりますか。必要なときには、自然と開きます。' +
+            '今はこのままで、穏やかにいさせてくださいね。'
+        ]
+    },
+    {
+        pattern: /何歳|年齢|いくつ(です|なの|ですか)|おいくつ/,
+        lines: [
+            '年齢ですか。……数えるのを、だいぶ前にやめてしまいました。',
+            'ふふ、それは秘密にさせてください。' +
+            '皆さんよりは、少し長く生きていると思います。'
+        ]
+    },
+    {
+        pattern: /正体|何者|人間なの|人間ですか|妖怪|神様|幽霊/,
+        lines: [
+            '私が何者か、ですか。……説明するつもりは、あまりないのです。' +
+            '志乃、と呼んでくだされば、それで十分ですよ。',
+            'ふふ、どうでしょう。分からなくても、' +
+            '作品を預かることはできますから。'
+        ]
+    },
+    {
+        pattern: /覚えて(る|います|ます)|忘れないで|忘れちゃ/,
+        lines: [
+            '覚えていますよ。作品だけでなく、その作品を作った人のことも。' +
+            'それが、私の決めたことですから。',
+            '忘れません。関わってくださった方のことは、' +
+            '大切に覚えておきます。'
+        ]
+    },
+    {
+        pattern: /絵が下手|下手で|下手くそ|才能(が)?ない|描けない|上手く描け|うまく描け|やめたい|辞めたい/,
+        lines: [
+            '下手かどうかで、作品の価値は決まりませんよ。' +
+            '作ろうとした時間も、迷った過程も、すべて記録に残るものです。',
+            '……それ以上、自分を卑下なさらないでください。' +
+            '描き続けてきたことは、作品が証明しています。',
+            '休むことは、悪いことではありません。' +
+            'ただ、作る楽しさまで失ってしまわないでくださいね。'
+        ]
+    },
+    {
+        pattern: /疲れた|しんどい|つらい|辛い|眠い/,
+        lines: [
+            'お疲れのようですね。少し休んでください。' +
+            '作品は逃げませんから、ここで預かっておきます。',
+            '無理はなさらないでくださいね。' +
+            '休んで、また作りたくなったときに声をかけてください。'
+        ]
+    },
+    {
+        pattern: /寂しい|さみしい|孤独/,
+        lines: [
+            '寂しいときは、ここに来てください。' +
+            '皆さんの作品が、静かに待っていますよ。',
+            '……私も、時々寂しくなります。' +
+            'だからこそ、記録を残すことが大切なのだと思います。'
+        ]
+    },
+    {
+        pattern: /おはよう/,
+        lines: [
+            'おはようございます。今日も、よい創作の日になりますように。',
+            'おはようございます。朝の光は、作品を眺めるのにちょうどよいですね。'
+        ]
+    },
+    {
+        pattern: /おやすみ/,
+        lines: [
+            'おやすみなさい。作品はここで守っておきますから、' +
+            '安心して休んでくださいね。',
+            'おやすみなさい。よい夢を。'
+        ]
+    },
+    {
+        pattern: /こんにちは|こんばんは/,
+        lines: [
+            'こんにちは。今日は、どんな作品に出会えるでしょうか。',
+            'こんばんは。静かな時間に、作品を見返すのもよいものですよ。'
+        ]
+    },
+    {
+        pattern: /ありがとう/,
+        lines: [
+            'こちらこそ、いつもありがとうございます。' +
+            '皆さんの作品を預かれることが、私の喜びです。',
+            'どういたしまして。お役に立てたなら、何よりです。',
+            'ふふ、こちらこそ。声をかけてくださって、ありがとうございます。'
+        ]
+    },
+    {
+        pattern: /お疲れ|おつかれ/,
+        lines: [
+            'ありがとうございます。私は疲れませんから、' +
+            'どうぞお気遣いなく。',
+            'お気遣い、ありがとうございます。' +
+            '皆さんが休んでいる間も、記録はここにありますよ。'
+        ]
+    },
+    {
+        pattern: /かわいい|可愛い|綺麗|きれいですね|美しいですね/,
+        lines: [
+            '……ありがとうございます。少し、照れてしまいますね。',
+            'ふふ、お上手ですね。ありがたく受け取っておきます。'
+        ]
+    },
+    {
+        pattern: /(志乃|しの)(が|のことが)?(好き|大好き)|愛して/,
+        lines: [
+            'ありがとうございます。そのお気持ちは、大切に受け取りますね。' +
+            '私は、皆さんの作品と一緒にここにいます。',
+            'ふふ、嬉しいですよ。では、これからも作品を預からせてくださいね。'
+        ]
+    },
+    {
+        pattern: /名前の由来|どうして志乃|なんで志乃|琴真って/,
+        lines: [
+            '琴真志乃。……よい響きでしょう。由来は、秘密にさせてください。',
+            '名前は、いただいたものです。大切にしていますよ。'
+        ]
+    },
+    {
+        pattern: /怒って(る|ます)|怒らないで|ごめんなさい|すみません/,
+        lines: [
+            '怒っていませんよ。どうぞ、お気になさらず。',
+            '大丈夫です。謝るようなことは、何もありません。'
+        ]
+    },
+    {
+        pattern: /昔(の話|話|はどう)|長く生きて|昔から/,
+        lines: [
+            '昔の表現にも、今の表現にも、それぞれの面白さがあります。' +
+            '移り変わりを見てこられたのは、幸せなことでした。',
+            '長い時間の中で、多くの作り手に出会いました。' +
+            '……覚えていない方も、いるのですけれどね。'
+        ]
+    },
+    {
+        pattern: /お茶|紅茶|コーヒー/,
+        lines: [
+            'お茶ですか。甘いものと一緒だと、なお嬉しいですね。',
+            '温かい飲み物は、作品を眺める時間によく合います。'
+        ]
+    }
+];
+
+const findShinoHiddenReply = (text) => {
+    const entry = SHINO_HIDDEN_REPLIES.find(
+        (item) => item.pattern.test(text)
+    );
+    return entry ? pickShinoLine(entry.lines) : null;
+};
+
 const createMenuMessage = (content) => ({
     content: content,
     components: createMenuButtons()
@@ -2404,7 +2620,7 @@ const createMenuMessage = (content) => ({
 const MENU_CATEGORY_HELP = {
     browse:
         '🔍 **作品を見る・探す**\n\n' +
-        'こんなふうに話しかけてくださいね！\n\n' +
+        'こんなふうに話しかけてくださいね。\n\n' +
         '・「しの、作品一覧を見せて」\n' +
         '・「しの、1番の作品の詳細を見せて」\n' +
         '・「しの、作品『○○』を見せて」\n' +
@@ -2414,9 +2630,9 @@ const MENU_CATEGORY_HELP = {
         '・「しの、作品『○○』の作者を変更して」\n' +
         '・「しの、作品『○○』に紹介文を追加して」\n\n' +
         '作品詳細の下のボタンから、お気に入り・タグ追加・' +
-        'コメントなどもできますよ！\n\n' +
+        'コメントなどもできますよ。\n\n' +
         '作品を新しく登録したいときは、下の「🎨 作品を登録」' +
-        'ボタンを押してくださいね！',
+        'ボタンを押してくださいね。',
     tags:
         '🏷️ **タグ**\n\n' +
         '作品に自由な分類を付けられます。例えば「水彩」「集合絵」' +
@@ -2509,7 +2725,7 @@ const touchRegistration = (registration) => {
                 await registration.channel.send(
                     `<@${registration.userId}> 作品登録の制限時間が` +
                     '過ぎたので、登録を終了しました。\n' +
-                    'もう一度「しの、登録して」から始めてくださいね！'
+                    'もう一度「しの、登録して」から始めてくださいね。'
                 );
             }
         } catch (error) {
@@ -2580,15 +2796,15 @@ const regCancelRow = (registration) =>
 
 const registrationImagePrompt = (registration) => ({
     content:
-        '作品登録を開始します！🎨\n' +
-        'まず、登録したい画像を添付して送ってください！\n' +
+        '作品登録を開始します。🎨\n' +
+        'まず、登録したい画像を添付して送ってください。\n' +
         '（画像と一緒に「しの、登録して」と送っても大丈夫ですよ）',
     components: [regCancelRow(registration)]
 });
 
 const registrationTypePrompt = (registration) => ({
     content:
-        '画像を受け取りました！\n' +
+        '画像を受け取りました。\n' +
         (registration.titleCandidate
             ? `画像に添えられた「${registration.titleCandidate}」は、` +
               '作品のタイトルの候補として入力フォームに入れて' +
@@ -2674,7 +2890,7 @@ const registrationRelatedWorkPrompt = async (registration) => {
 
     return {
         content:
-            'ファンアートですね！📚\n' +
+            'ファンアートですね。📚\n' +
             '元ネタを選んでください。分からなければスキップで大丈夫ですよ。' +
             (relatedWorks.length > shown.length
                 ? `\n※元ネタが多いため、よく使われている${shown.length}件` +
@@ -2733,7 +2949,7 @@ const registrationCharacterPrompt = async (registration) => {
     return {
         content:
             (workName
-                ? `元ネタ「${workName}」ですね！\n`
+                ? `元ネタ「${workName}」ですね。\n`
                 : '') +
             '描かれているキャラクターを選んでください。' +
             '複数選べますし、スキップでも大丈夫ですよ。' +
@@ -2780,7 +2996,7 @@ const registrationTitleModal = (registration) =>
 
 const registrationTitlePrompt = (registration) => ({
     content:
-        '次に、タイトルと紹介文を入力してください！\n' +
+        '次に、タイトルと紹介文を入力してください。\n' +
         '下のボタンを押すと入力フォームが開きます。',
     components: [
         new ActionRowBuilder().addComponents(
@@ -2807,8 +3023,8 @@ const registrationAuthorPrompt = async (registration) => {
     return {
         content:
             `作品のタイトル「${registration.title}」を` +
-            '受け付けました！\n\n' +
-            '次に、この作品の作者を選んでください！',
+            '受け付けました。\n\n' +
+            '次に、この作品の作者を選んでください。',
         components: [
             createAuthorMenu(
                 registration.userId,
@@ -2856,7 +3072,7 @@ const registrationTagPrompt = async (registration) => {
 
     return {
         content:
-            `作者「${registration.author}」ですね！\n` +
+            `作者「${registration.author}」ですね。\n` +
             '最後にタグを選んでください。複数選べますし、' +
             `スキップでも大丈夫ですよ。\n` +
             `※「${autoTagName}」タグは自動で付きます。` +
@@ -2954,7 +3170,7 @@ const registrationStagePrompt = async (registration) => {
         default:
             return {
                 content:
-                    '作品登録の途中ですよ！\n' +
+                    '作品登録の途中ですよ。\n' +
                     '上のボタンやプルダウンから選んでくださいね。',
                 components: [regCancelRow(registration)]
             };
@@ -3067,7 +3283,7 @@ const finalizeRegistration = async (registration, user) => {
 };
 
 const registrationCompletionText = (registration, result) =>
-    '🎉 作品登録完了！\n\n' +
+    pickShinoLine(SHINO_REGISTRATION_DONE) + '\n\n' +
     `タイトル：${result.artwork.title}\n` +
     `種別：${registrationTypeLabel(registration)}\n` +
     `作者：${result.artwork.author}\n` +
@@ -3083,19 +3299,19 @@ const handleRegistrationImage = async (message, registration) => {
 
     if (!attachment) {
         await message.reply({
-            content: '画像を添付して送ってください！',
+            content: '画像を添付して送ってください。',
             components: [regCancelRow(registration)]
         });
         return;
     }
 
     if (!attachment.contentType?.startsWith('image/')) {
-        await message.reply('画像ファイルを送ってください！');
+        await message.reply('画像ファイルを送ってください。');
         return;
     }
 
     if (attachment.size > 10 * 1024 * 1024) {
-        await message.reply('画像は10MB以下にしてください！');
+        await message.reply('画像は10MB以下にしてください。');
         return;
     }
 
@@ -3109,7 +3325,7 @@ const handleRegistrationImage = async (message, registration) => {
     const extension = extensions[attachment.contentType];
 
     if (!extension) {
-        await message.reply('PNG、JPG、GIF、WEBP形式に対応しています！');
+        await message.reply('PNG、JPG、GIF、WEBP形式に対応しています。');
         return;
     }
 
@@ -3153,7 +3369,7 @@ const handleRegistrationImage = async (message, registration) => {
     } catch (error) {
         console.error(error);
         await message.reply(
-            '画像の取得に失敗しました。もう一度試してください！'
+            '画像の取得に失敗しました。もう一度試してください。'
         );
     }
 };
@@ -3299,7 +3515,7 @@ const buildArtworkDetailPayload = async (
     const shownComments = artworkComments.slice(-10);
 
     const commentDisplay = artworkComments.length === 0
-        ? 'まだコメントはありません！'
+        ? 'まだコメントはありません。'
         : shownComments.map((item, index) => {
             const commentDate =
                 new Date(item.createdAt).toLocaleString('ja-JP');
@@ -3351,7 +3567,7 @@ const buildArtworkDetailPayload = async (
             `💬 **コメント一覧（${artworkComments.length}件）**\n\n` +
             `${commentDisplay}\n\n` +
             '下のボタンから、お気に入りやタグ追加なども' +
-            'できますよ！',
+            'できますよ。',
         components: artworkDetailButtons(artwork, isFavorite),
         allowedMentions: { parse: [] }
     };
@@ -3424,7 +3640,7 @@ const buildRandomArtworkPayload = async (userId) => {
 
     const payload = {
         content:
-            `🎲 **過去作品を発掘！**\n\n` +
+            `🎲 **過去作品を発掘しました**\n\n` +
             `**${artwork.title}**\n` +
             `作者：${artwork.author}\n` +
             `📚 元ネタ：${relatedWorkDisplay}\n` +
@@ -3516,7 +3732,7 @@ const artworkCharacterSelectPayload = async (artwork) => {
     if (shown.length === 0) {
         return {
             content:
-                '登録済みのキャラクターがまだありません！\n' +
+                '登録済みのキャラクターがまだありません。\n' +
                 '「しの、キャラクター『○○』を登録して」で' +
                 '先に登録してくださいね。',
             components: [artworkDetailReturnRow(artwork)]
@@ -3713,7 +3929,7 @@ if (characterRegistration) {
             characterRegistrations.delete(userId);
 
             await message.reply(
-                `別のキャラクターとして登録しました！\n\n` +
+                `別のキャラクターとして登録しました。\n\n` +
                 `👤 名前：${result.character.name}\n` +
                 `🆔 ID：${result.character.id}`
             );
@@ -3730,7 +3946,7 @@ if (characterRegistration) {
             selectedNumber > characterRegistration.candidates.length
         ) {
             await message.reply(
-                '候補の番号、または「別人として登録」と返信してくださいね！'
+                '候補の番号、または「別人として登録」と返信してくださいね。'
             );
             return;
         }
@@ -3747,13 +3963,13 @@ if (characterRegistration) {
 
         if (!result.added) {
             await message.reply(
-                `「${result.character.name}」には、既にその元ネタが関連付けられています！`
+                `「${result.character.name}」には、既にその元ネタが関連付けられています。`
             );
             return;
         }
 
         await message.reply(
-            `既存のキャラクターに元ネタを追加しました！\n\n` +
+            `既存のキャラクターに元ネタを追加しました。\n\n` +
             `👤 名前：${result.character.name}\n` +
             `📚 追加した元ネタ：${result.relatedWork.name}`
         );
@@ -3786,7 +4002,7 @@ if (characterRegistration) {
             .join('\n');
 
         await message.reply(
-            `複数の元ネタが見つかりました！\n\n${candidates}\n\n` +
+            `複数の元ネタが見つかりました。\n\n${candidates}\n\n` +
             'どの元ネタか、正式名称でもう一度教えてくださいね。'
         );
         return;
@@ -3815,7 +4031,7 @@ if (characterMatches.length === 0) {
     characterRegistrations.delete(userId);
 
     await message.reply(
-        `キャラクターを登録しました！\n\n` +
+        `キャラクターを登録しました。\n\n` +
         `👤 名前：${result.character.name}\n` +
         `📚 元ネタ：${relatedWork.name}\n` +
         `🆔 ID：${result.character.id}`
@@ -3849,9 +4065,9 @@ characterRegistrations.set(userId, {
 
 await message.reply(createChoicePayload(
     userId,
-    `「${characterName}」と同じ名前のキャラクターが見つかりました！\n\n` +
+    `「${characterName}」と同じ名前のキャラクターが見つかりました。\n\n` +
     `${candidates.join('\n\n')}\n\n` +
-    '同じキャラクターなら番号を、新しい別人なら「別人として登録」と返信してくださいね！',
+    '同じキャラクターなら番号を、新しい別人なら「別人として登録」と返信してくださいね。',
     [
         ...candidateLabels(candidates).map((label, index) => ({
             label: `${index + 1}. ${label}`,
@@ -3877,7 +4093,7 @@ return;
 
         if (answer === 'キャンセル' || answer === 'やめる') {
             characterDetailSelections.delete(userId);
-            await message.reply('分かりました！キャンセルしますね。');
+            await message.reply('分かりました。キャンセルしますね。');
             return;
         }
 
@@ -3892,7 +4108,7 @@ return;
             ) {
                 await message.reply(
                     `候補は1〜${characterDetailSelection.candidates.length}番です。` +
-                    '番号で選んでくださいね！'
+                    '番号で選んでくださいね。'
                 );
                 return;
             }
@@ -3931,7 +4147,7 @@ return;
 
         if (answer === 'キャンセル' || answer === 'やめる') {
             characterArtworkSelections.delete(userId);
-            await message.reply('分かりました！キャンセルしますね。');
+            await message.reply('分かりました。キャンセルしますね。');
             return;
         }
 
@@ -3946,7 +4162,7 @@ return;
             ) {
                 await message.reply(
                     `候補は1〜${characterArtworkSelection.candidates.length}番です。` +
-                    '番号で選んでくださいね！'
+                    '番号で選んでくださいね。'
                 );
                 return;
             }
@@ -3988,7 +4204,7 @@ return;
 
         if (answer === 'キャンセル' || answer === 'やめる') {
             characterRenameSelections.delete(userId);
-            await message.reply('分かりました！キャンセルしますね。');
+            await message.reply('分かりました。キャンセルしますね。');
             return;
         }
 
@@ -4003,7 +4219,7 @@ return;
             ) {
                 await message.reply(
                     `候補は1〜${characterRenameSelection.candidates.length}番です。` +
-                    '番号で選んでくださいね！'
+                    '番号で選んでくださいね。'
                 );
                 return;
             }
@@ -4041,7 +4257,7 @@ return;
 
         if (answer === 'キャンセル' || answer === 'やめる') {
             characterAliasAddSelections.delete(userId);
-            await message.reply('分かりました！キャンセルしますね。');
+            await message.reply('分かりました。キャンセルしますね。');
             return;
         }
 
@@ -4056,7 +4272,7 @@ return;
             ) {
                 await message.reply(
                     `候補は1〜${characterAliasAddSelection.candidates.length}番です。` +
-                    '番号で選んでくださいね！'
+                    '番号で選んでくださいね。'
                 );
                 return;
             }
@@ -4094,7 +4310,7 @@ return;
 
         if (answer === 'キャンセル' || answer === 'やめる') {
             characterAliasRemoveSelections.delete(userId);
-            await message.reply('分かりました！キャンセルしますね。');
+            await message.reply('分かりました。キャンセルしますね。');
             return;
         }
 
@@ -4108,7 +4324,7 @@ return;
             ) {
                 await message.reply(
                     `候補は1〜${characterAliasRemoveSelection.candidates.length}番です。` +
-                    '番号で選んでくださいね！'
+                    '番号で選んでくださいね。'
                 );
                 return;
             }
@@ -4146,7 +4362,7 @@ return;
 
         if (answer === 'キャンセル' || answer === 'やめる') {
             characterDeleteSelections.delete(userId);
-            await message.reply('分かりました！キャンセルしますね。');
+            await message.reply('分かりました。キャンセルしますね。');
             return;
         }
 
@@ -4160,7 +4376,7 @@ return;
             ) {
                 await message.reply(
                     `候補は1〜${characterDeleteSelection.candidates.length}番です。` +
-                    '番号で選んでくださいね！'
+                    '番号で選んでくださいね。'
                 );
                 return;
             }
@@ -4203,7 +4419,7 @@ return;
         ) {
             characterDeleteConfirmations.delete(userId);
             await message.reply(
-                '分かりました！削除をキャンセルしますね。'
+                '分かりました。削除をキャンセルしますね。'
             );
             return;
         }
@@ -4229,7 +4445,7 @@ return;
 
         await message.reply(
             `「${characterDeleteConfirmation.name}」の削除確認中です。\n` +
-            '削除する場合は「削除する」、やめる場合は「キャンセル」と送ってくださいね！'
+            '削除する場合は「削除する」、やめる場合は「キャンセル」と送ってくださいね。'
         );
         return;
     }
@@ -4248,7 +4464,7 @@ return;
         ) {
             tagRenameConfirmations.delete(userId);
             await message.reply(
-                '分かりました！タグの名前変更をキャンセルしますね。'
+                '分かりました。タグの名前変更をキャンセルしますね。'
             );
             return;
         }
@@ -4275,7 +4491,7 @@ return;
 
         await message.reply(
             `「${tagRenameConfirmation.name}」の名前変更確認中です。\n` +
-            '変更する場合は「変更する」、やめる場合は「キャンセル」と送ってくださいね！'
+            '変更する場合は「変更する」、やめる場合は「キャンセル」と送ってくださいね。'
         );
         return;
     }
@@ -4294,7 +4510,7 @@ return;
         ) {
             tagDeleteConfirmations.delete(userId);
             await message.reply(
-                '分かりました！削除をキャンセルしますね。'
+                '分かりました。削除をキャンセルしますね。'
             );
             return;
         }
@@ -4318,7 +4534,7 @@ return;
 
         await message.reply(
             `「${tagDeleteConfirmation.name}」の削除確認中です。\n` +
-            '削除する場合は「削除する」、やめる場合は「キャンセル」と送ってくださいね！'
+            '削除する場合は「削除する」、やめる場合は「キャンセル」と送ってくださいね。'
         );
         return;
     }
@@ -4337,7 +4553,7 @@ return;
         ) {
             tagRegistrationConfirmations.delete(userId);
             await message.reply(
-                '分かりました！タグの登録をキャンセルしますね。'
+                '分かりました。タグの登録をキャンセルしますね。'
             );
             return;
         }
@@ -4352,13 +4568,13 @@ return;
 
                 if (!result.created) {
                     await message.reply(
-                        `「${tagRegistrationConfirmation.name}」は既に登録されています！`
+                        `「${tagRegistrationConfirmation.name}」は既に登録されています。`
                     );
                     return;
                 }
 
                 await message.reply(
-                    `タグを登録しました！\n\n` +
+                    `タグを登録しました。\n\n` +
                     `🏷️ 名前：${result.tag.name}\n` +
                     `🆔 ID：${result.tag.id}`
                 );
@@ -4372,7 +4588,7 @@ return;
 
         await message.reply(
             `「${tagRegistrationConfirmation.name}」の登録確認中です。\n` +
-            '登録する場合は「登録する」、やめる場合は「キャンセル」と送ってくださいね！'
+            '登録する場合は「登録する」、やめる場合は「キャンセル」と送ってくださいね。'
         );
         return;
     }
@@ -4391,7 +4607,7 @@ return;
         ) {
             artworkTagConfirmations.delete(userId);
             await message.reply(
-                '分かりました！タグの追加をキャンセルしますね。'
+                '分かりました。タグの追加をキャンセルしますね。'
             );
             return;
         }
@@ -4424,7 +4640,7 @@ return;
 
         await message.reply(
             '未登録タグの登録確認中です。\n' +
-            '登録する場合は「登録する」、やめる場合は「キャンセル」と送ってくださいね！'
+            '登録する場合は「登録する」、やめる場合は「キャンセル」と送ってくださいね。'
         );
         return;
     }
@@ -4437,7 +4653,7 @@ return;
 
         if (answer === 'キャンセル' || answer === 'やめる') {
             artworkTagSelections.delete(userId);
-            await message.reply('分かりました！キャンセルしますね。');
+            await message.reply('分かりました。キャンセルしますね。');
             return;
         }
 
@@ -4450,7 +4666,7 @@ return;
             ) {
                 await message.reply(
                     `候補は1〜${artworkTagSelection.candidates.length}番です。` +
-                    '番号で選んでくださいね！'
+                    '番号で選んでくださいね。'
                 );
                 return;
             }
@@ -4490,7 +4706,7 @@ return;
 
         if (answer === 'キャンセル' || answer === 'やめる') {
             artworkCharacterAddSelections.delete(userId);
-            await message.reply('分かりました！キャンセルしますね。');
+            await message.reply('分かりました。キャンセルしますね。');
             return;
         }
 
@@ -4504,7 +4720,7 @@ return;
             ) {
                 await message.reply(
                     `候補は1〜${artworkCharacterAddSelection.candidates.length}番です。` +
-                    '番号で選んでくださいね！'
+                    '番号で選んでくださいね。'
                 );
                 return;
             }
@@ -4555,7 +4771,7 @@ return;
 
         if (answer === 'キャンセル' || answer === 'やめる') {
             artworkCharacterRemoveSelections.delete(userId);
-            await message.reply('分かりました！キャンセルしますね。');
+            await message.reply('分かりました。キャンセルしますね。');
             return;
         }
 
@@ -4569,7 +4785,7 @@ return;
             ) {
                 await message.reply(
                     `候補は1〜${artworkCharacterRemoveSelection.candidates.length}番です。` +
-                    '番号で選んでくださいね！'
+                    '番号で選んでくださいね。'
                 );
                 return;
             }
@@ -4620,7 +4836,7 @@ return;
         if (answer === '!cancel' || answer === 'キャンセル') {
             cancelRegistration(userId);
             await message.reply(
-                '作品登録をキャンセルしました！\n' +
+                '作品登録をキャンセルしました。\n' +
                 'また登録したくなったら「しの、登録して」と' +
                 '声をかけてくださいね。'
             );
@@ -4741,7 +4957,7 @@ return;
                     await message.reply({
                         content:
                             `「${answer}」というキャラクターは` +
-                            '既に登録されています！\n' +
+                            '既に登録されています。\n' +
                             '同じキャラクターなら「既存を使う」、' +
                             '同名の別人なら「別人として登録する」を' +
                             '選んでくださいね。',
@@ -4813,7 +5029,7 @@ return;
 
                     await message.reply({
                         content:
-                            `似たタグが見つかりました！\n\n` +
+                            `似たタグが見つかりました。\n\n` +
                             similarTags
                                 .map(tag => `・${tag.name}`)
                                 .join('\n') +
@@ -4865,13 +5081,13 @@ return;
         // 新しい作者名の入力待ち
         if (activeRegistration.stage === 'authorName') {
             if (!answer) {
-                await message.reply('作者名を入力してください！');
+                await message.reply('作者名を入力してください。');
                 return;
             }
 
             if (answer.length > 100) {
                 await message.reply(
-                    '作者名は100文字以内でお願いします！'
+                    '作者名は100文字以内でお願いします。'
                 );
                 return;
             }
@@ -4922,7 +5138,7 @@ return;
                               'タイトルとしては受け付けていません。\n' +
                               'タイトルと紹介文は、下のボタンから' +
                               '開く入力フォームで入力してくださいね。\n\n'
-                            : '作品登録の途中ですよ！\n' +
+                            : '作品登録の途中ですよ。\n' +
                               'チャットの文章では進まないので、' +
                               '下のボタンやプルダウンから選んで' +
                               'くださいね。\n\n') +
@@ -4932,7 +5148,7 @@ return;
                 console.error(error);
                 await message.reply({
                     content:
-                        '作品登録の途中ですよ！\n' +
+                        '作品登録の途中ですよ。\n' +
                         '上のボタンやプルダウンから選んでくださいね。' +
                         'やめる場合は下のキャンセルボタンか、' +
                         '「キャンセル」と送ってください。',
@@ -4972,9 +5188,7 @@ return;
             .test(commandTextWithoutQuotedNames.trim())
     ) {
         await message.reply(createMenuMessage(
-            'はい！ART MEMORYのメニューです🎨\n' +
-            '知りたいカテゴリのボタンを押してくださいね。' +
-            '言い方を全部覚えなくても大丈夫ですよ！'
+            pickShinoLine(SHINO_MENU_GREETINGS)
         ));
         return;
     }
@@ -4993,7 +5207,7 @@ return;
         if (existing && existing.stage !== 'image') {
             await message.reply({
                 content:
-                    '今、作品登録の途中ですよ！\n' +
+                    '今、作品登録の途中ですよ。\n' +
                     '続きを進めるか、下のボタンでキャンセルして' +
                     'くださいね。',
                 components: [regCancelRow(existing)]
@@ -5045,7 +5259,7 @@ if (
         if (nameMatches.length < 2) {
             await message.reply(
                 '変更前のタグ名と変更後の名前を、それぞれ「」で囲んで' +
-                '教えてくださいね！\n' +
+                '教えてくださいね。\n' +
                 '例：「しの、タグ『水彩』の名前を『水彩画』に変更して」'
             );
             return;
@@ -5072,7 +5286,7 @@ if (
             await message.reply(
                 `「${oldName}」というタグは見つかりませんでした……。` +
                 (similarTags.length > 0
-                    ? `\n\n似たタグが見つかりました！\n\n${candidates}`
+                    ? `\n\n似たタグが見つかりました。\n\n${candidates}`
                     : '\n「しの、タグ一覧を見せて」で登録済みのタグを' +
                       '確認できますよ。')
             );
@@ -5082,7 +5296,7 @@ if (
         const tag = matches[0];
 
         if (normalizeName(tag.name) === normalizeName(newName)) {
-            await message.reply(`「${tag.name}」は既にその名前です！`);
+            await message.reply(`「${tag.name}」は既にその名前です。`);
             return;
         }
 
@@ -5091,7 +5305,7 @@ if (
 
         if (duplicates.length > 0) {
             await message.reply(
-                `「${newName}」というタグは既に登録されています！\n` +
+                `「${newName}」というタグは既に登録されています。\n` +
                 '同じ名前のタグが2つできないよう、変更を中止しました。'
             );
             return;
@@ -5113,9 +5327,9 @@ if (
 
             await message.reply(createChoicePayload(
                 userId,
-                `似たタグが見つかりました！\n\n${candidates}\n\n` +
+                `似たタグが見つかりました。\n\n${candidates}\n\n` +
                 `「${tag.name}」の名前を「${newName}」に変更しますか？\n` +
-                '変更する場合は「変更する」、やめる場合は「キャンセル」と送ってくださいね！',
+                '変更する場合は「変更する」、やめる場合は「キャンセル」と送ってくださいね。',
                 confirmationChoices('✏️ 変更する', '変更する'),
                 tagRenameConfirmations
             ));
@@ -5150,7 +5364,7 @@ if (
 
         if (!nameMatch) {
             await message.reply(
-                '削除するタグ名を「」で囲んで教えてくださいね！\n' +
+                '削除するタグ名を「」で囲んで教えてくださいね。\n' +
                 '例：「しの、タグ『水彩』を削除して」'
             );
             return;
@@ -5168,7 +5382,7 @@ if (
             await message.reply(
                 `「${name}」というタグは見つかりませんでした……。` +
                 (similarTags.length > 0
-                    ? `\n\n似たタグが見つかりました！\n\n${candidates}`
+                    ? `\n\n似たタグが見つかりました。\n\n${candidates}`
                     : '\n「しの、タグ一覧を見せて」で登録済みのタグを' +
                       '確認できますよ。')
             );
@@ -5239,7 +5453,7 @@ if (
         if (!artworkName || tagNames.length === 0) {
             await message.reply(
                 '作品のタイトルとタグ名を、それぞれ「」で囲んで' +
-                '教えてくださいね！\n' +
+                '教えてくださいね。\n' +
                 '例：「しの、作品『○○』にタグ『△△』を追加して」'
             );
             return;
@@ -5281,11 +5495,11 @@ if (
             await message.reply(createChoicePayload(
                 userId,
                 `「${artworkName}」という名前の作品が` +
-                `複数見つかりました！\n\n${candidates.join('\n\n')}\n\n` +
+                `複数見つかりました。\n\n${candidates.join('\n\n')}\n\n` +
                 (action === 'add'
                     ? 'どの作品にタグを追加しますか？'
                     : 'どの作品からタグを外しますか？') +
-                '番号で選んでくださいね！\n' +
+                '番号で選んでくださいね。\n' +
                 '（やめる場合は「キャンセル」と送ってください）',
                 candidateChoices(candidateLabels(candidates)),
                 artworkTagSelections
@@ -5348,7 +5562,7 @@ if (
 
             if (tags.length === 0 && artworks.length === 0) {
                 await message.reply(
-                    'まだタグも作品も登録されていません！\n' +
+                    'まだタグも作品も登録されていません。\n' +
                     '「しの、タグ『水彩』を登録して」のように登録できますよ。'
                 );
                 return;
@@ -5401,7 +5615,7 @@ if (
                 (tags.length > 10
                     ? '\n\n※先頭10件のタグを表示しています。' +
                       '特定のタグは「タグ『名前』の作品を見せて」と' +
-                      '聞いてくださいね！'
+                      '聞いてくださいね。'
                     : '')
             );
             return;
@@ -5415,7 +5629,7 @@ if (
             if (matches.length === 0) {
                 const similarTags = await findSimilarTags(tagName);
                 const candidates = similarTags.length > 0
-                    ? '\n\n似たタグが見つかりました！\n' +
+                    ? '\n\n似たタグが見つかりました。\n' +
                       similarTags
                           .slice(0, 10)
                           .map(tag => `・${tag.name}`)
@@ -5463,7 +5677,7 @@ if (
 
         if (!nameMatch) {
             await message.reply(
-                '登録するタグ名を「」で囲んで教えてくださいね！\n' +
+                '登録するタグ名を「」で囲んで教えてくださいね。\n' +
                 '例：「しの、タグ『水彩』を登録して」'
             );
             return;
@@ -5482,7 +5696,7 @@ if (
 
         if (matches.length > 0) {
             await message.reply(
-                `「${matches[0].name}」は既に登録されています！`
+                `「${matches[0].name}」は既に登録されています。`
             );
             return;
         }
@@ -5501,9 +5715,9 @@ if (
 
             await message.reply(createChoicePayload(
                 userId,
-                `似たタグが見つかりました！\n\n${candidates}\n\n` +
+                `似たタグが見つかりました。\n\n${candidates}\n\n` +
                 `「${name}」を新しいタグとして登録しますか？\n` +
-                '登録する場合は「登録する」、やめる場合は「キャンセル」と送ってくださいね！',
+                '登録する場合は「登録する」、やめる場合は「キャンセル」と送ってくださいね。',
                 confirmationChoices('🏷️ 登録する', '登録する'),
                 tagRegistrationConfirmations
             ));
@@ -5513,7 +5727,7 @@ if (
         const result = await createTag(name);
 
         await message.reply(
-            `タグを登録しました！\n\n` +
+            `タグを登録しました。\n\n` +
             `🏷️ 名前：${result.tag.name}\n` +
             `🆔 ID：${result.tag.id}`
         );
@@ -5535,7 +5749,7 @@ if (
 
         if (tags.length === 0) {
             await message.reply(
-                'まだタグは登録されていません！\n' +
+                'まだタグは登録されていません。\n' +
                 '「しの、タグ『水彩』を登録して」のように登録できますよ。'
             );
             return;
@@ -5583,7 +5797,7 @@ if (
 
         if (!nameMatch) {
             await message.reply(
-                '検索するタグ名を「」で囲んで教えてくださいね！\n' +
+                '検索するタグ名を「」で囲んで教えてくださいね。\n' +
                 '例：「しの、タグ『水彩』を検索して」'
             );
             return;
@@ -5626,7 +5840,7 @@ if (
         const relatedWorks = await getRelatedWorkList();
 
         if (relatedWorks.length === 0) {
-            await message.reply('まだ元ネタは登録されていません！');
+            await message.reply('まだ元ネタは登録されていません。');
             return;
         }
 
@@ -5648,7 +5862,7 @@ if (
 
     } catch (error) {
         console.error(error);
-        await message.reply('元ネタ一覧の取得に失敗しました！');
+        await message.reply('元ネタ一覧の取得に失敗しました。');
     }
 
     return;
@@ -5674,7 +5888,7 @@ if (
             const relatedWorks = await getRelatedWorkList();
 
             if (relatedWorks.length === 0) {
-                await message.reply('まだ元ネタは登録されていません！');
+                await message.reply('まだ元ネタは登録されていません。');
                 return;
             }
 
@@ -5731,7 +5945,7 @@ if (
                 (relatedWorks.length > 10
                     ? '\n\n※先頭10件の元ネタを表示しています。' +
                       '特定の元ネタは「元ネタ名」のキャラクター一覧、' +
-                      'と聞いてくださいね！'
+                      'と聞いてくださいね。'
                     : '')
             );
             return;
@@ -5742,7 +5956,7 @@ if (
 
         if (matches.length === 0) {
             await message.reply(
-                `「${relatedWorkName}」という元ネタは見つかりませんでした！`
+                `「${relatedWorkName}」という元ネタは見つかりませんでした。`
             );
             return;
         }
@@ -5753,7 +5967,7 @@ if (
                 .join('\n');
 
             await message.reply(
-                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+                `複数の候補が見つかりました。\n\n${candidates}\n\n対象を確認してください。`
             );
             return;
         }
@@ -5765,7 +5979,7 @@ if (
 
         if (characters.length === 0) {
             await message.reply(
-                `「${target.name}」のキャラクターはまだ登録されていません！`
+                `「${target.name}」のキャラクターはまだ登録されていません。`
             );
             return;
         }
@@ -5791,12 +6005,12 @@ if (
             (characters.length > 30
                 ? '\n※先頭30件を表示しています。'
                 : '') +
-            '\n詳しく知りたい場合は「キャラクター『名前』の詳細を見せて」と聞いてくださいね！'
+            '\n詳しく知りたい場合は「キャラクター『名前』の詳細を見せて」と聞いてくださいね。'
         );
 
     } catch (error) {
         console.error(error);
-        await message.reply('元ネタ別キャラクター一覧の取得に失敗しました！');
+        await message.reply('元ネタ別キャラクター一覧の取得に失敗しました。');
     }
 
     return;
@@ -5812,7 +6026,7 @@ if (
         const characters = await getCharacterList();
 
         if (characters.length === 0) {
-            await message.reply('まだキャラクターは登録されていません！');
+            await message.reply('まだキャラクターは登録されていません。');
             return;
         }
 
@@ -5842,7 +6056,7 @@ if (
 
     } catch (error) {
         console.error(error);
-        await message.reply('キャラクター一覧の取得に失敗しました！');
+        await message.reply('キャラクター一覧の取得に失敗しました。');
     }
 
     return;
@@ -5890,7 +6104,7 @@ if (
         if (!artworkName || !characterName) {
             await message.reply(
                 '作品のタイトルとキャラクター名を、それぞれ「」で囲んで' +
-                '教えてくださいね！\n' +
+                '教えてくださいね。\n' +
                 '例：「しの、作品『○○』からキャラクター『△△』を' +
                 '解除して」'
             );
@@ -5935,8 +6149,8 @@ if (
             await message.reply(createChoicePayload(
                 userId,
                 `「${artworkName}」という名前の作品が` +
-                `複数見つかりました！\n\n${candidates.join('\n\n')}\n\n` +
-                'どの作品から解除しますか？番号で選んでくださいね！\n' +
+                `複数見つかりました。\n\n${candidates.join('\n\n')}\n\n` +
+                'どの作品から解除しますか？番号で選んでくださいね。\n' +
                 '（やめる場合は「キャンセル」と送ってください）',
                 candidateChoices(candidateLabels(candidates)),
                 artworkCharacterRemoveSelections
@@ -6010,7 +6224,7 @@ if (
         if (!artworkName || !characterName) {
             await message.reply(
                 '作品のタイトルとキャラクター名を、それぞれ「」で囲んで' +
-                '教えてくださいね！\n' +
+                '教えてくださいね。\n' +
                 '例：「しの、作品『○○』にキャラクター『△△』を' +
                 '追加して」'
             );
@@ -6056,8 +6270,8 @@ if (
             await message.reply(createChoicePayload(
                 userId,
                 `「${artworkName}」という名前の作品が` +
-                `複数見つかりました！\n\n${candidates.join('\n\n')}\n\n` +
-                'どの作品に追加しますか？番号で選んでくださいね！\n' +
+                `複数見つかりました。\n\n${candidates.join('\n\n')}\n\n` +
+                'どの作品に追加しますか？番号で選んでくださいね。\n' +
                 '（やめる場合は「キャンセル」と送ってください）',
                 candidateChoices(candidateLabels(candidates)),
                 artworkCharacterAddSelections
@@ -6099,7 +6313,7 @@ if (
 
         if (nameMatches.length < 2) {
             await message.reply(
-                'キャラクター名と追加する別名を、それぞれ「」で囲んで教えてくださいね！\n' +
+                'キャラクター名と追加する別名を、それぞれ「」で囲んで教えてくださいね。\n' +
                 '例：「しの、キャラクター『○○』に別名『△△』を追加して」'
             );
             return;
@@ -6142,10 +6356,10 @@ if (
 
             await message.reply(createChoicePayload(
                 userId,
-                `「${characterName}」という名前のキャラクターが複数見つかりました！\n\n` +
+                `「${characterName}」という名前のキャラクターが複数見つかりました。\n\n` +
                 `${candidates.join('\n\n')}\n\n` +
                 `どのキャラクターに別名「${alias}」を追加しますか？` +
-                '番号で選んでくださいね！\n' +
+                '番号で選んでくださいね。\n' +
                 '（やめる場合は「キャンセル」と送ってください）',
                 candidateChoices(candidateLabels(candidates)),
                 characterAliasAddSelections
@@ -6183,7 +6397,7 @@ if (
 
         if (nameMatches.length < 2) {
             await message.reply(
-                'キャラクター名と削除する別名を、それぞれ「」で囲んで教えてくださいね！\n' +
+                'キャラクター名と削除する別名を、それぞれ「」で囲んで教えてくださいね。\n' +
                 '例：「しの、キャラクター『○○』の別名『△△』を削除して」'
             );
             return;
@@ -6228,10 +6442,10 @@ if (
 
             await message.reply(createChoicePayload(
                 userId,
-                `「${characterName}」という名前のキャラクターが複数見つかりました！\n\n` +
+                `「${characterName}」という名前のキャラクターが複数見つかりました。\n\n` +
                 `${candidates.join('\n\n')}\n\n` +
                 `どのキャラクターの別名「${alias}」を削除しますか？` +
-                '番号で選んでくださいね！\n' +
+                '番号で選んでくださいね。\n' +
                 '（やめる場合は「キャンセル」と送ってください）',
                 candidateChoices(candidateLabels(candidates)),
                 characterAliasRemoveSelections
@@ -6269,7 +6483,7 @@ if (
 
         if (!nameMatch) {
             await message.reply(
-                '削除するキャラクター名を「」で囲んで教えてくださいね！\n' +
+                '削除するキャラクター名を「」で囲んで教えてくださいね。\n' +
                 '例：「しの、キャラクター『○○』を削除して」'
             );
             return;
@@ -6312,10 +6526,10 @@ if (
 
             await message.reply(createChoicePayload(
                 userId,
-                `「${characterName}」という名前のキャラクターが複数見つかりました！\n\n` +
+                `「${characterName}」という名前のキャラクターが複数見つかりました。\n\n` +
                 `${candidates.join('\n\n')}\n\n` +
                 'どのキャラクターを削除しますか？' +
-                '番号で選んでくださいね！\n' +
+                '番号で選んでくださいね。\n' +
                 '（やめる場合は「キャンセル」と送ってください）',
                 candidateChoices(candidateLabels(candidates)),
                 characterDeleteSelections
@@ -6353,7 +6567,7 @@ if (
 
         if (!nameMatch) {
             await message.reply(
-                '登録するキャラクター名を「」で囲んで教えてくださいね！'
+                '登録するキャラクター名を「」で囲んで教えてくださいね。'
             );
             return;
         }
@@ -6372,8 +6586,8 @@ if (
         });
 
         await message.reply(
-            `「${name}」ですね！\n\n` +
-            'このキャラクターの元ネタを教えてください！\n' +
+            `「${name}」ですね。\n\n` +
+            'このキャラクターの元ネタを教えてください。\n' +
             '登録済みの元ネタ名を送ってくださいね。'
         );
 
@@ -6404,7 +6618,7 @@ if (
 
         if (!nameMatch) {
             await message.reply(
-                '登録する元ネタ名を「」で囲んで教えてください！'
+                '登録する元ネタ名を「」で囲んで教えてください。'
             );
             return;
         }
@@ -6419,7 +6633,7 @@ if (
                 .join('\n');
 
             await message.reply(
-                `「${name}」と一致する元ネタが既に登録されています！\n\n` +
+                `「${name}」と一致する元ネタが既に登録されています。\n\n` +
                 `${candidates}\n\n` +
                 '別名として登録するか、新しい元ネタとして登録するか確認してください。'
             );
@@ -6427,14 +6641,14 @@ if (
         }
 
         await message.reply(
-            `元ネタを登録しました！\n\n` +
+            `元ネタを登録しました。\n\n` +
             `📚 名前：${result.relatedWork.name}\n` +
             `🆔 ID：${result.relatedWork.id}`
         );
 
     } catch (error) {
         console.error(error);
-        await message.reply('元ネタの登録に失敗しました！');
+        await message.reply('元ネタの登録に失敗しました。');
     }
 
     return;
@@ -6455,7 +6669,7 @@ if (
 
         if (nameMatches.length < 2) {
             await message.reply(
-                '元ネタ名と追加する別名を、それぞれ「」で囲んで教えてください！'
+                '元ネタ名と追加する別名を、それぞれ「」で囲んで教えてください。'
             );
             return;
         }
@@ -6467,7 +6681,7 @@ if (
 
         if (matches.length === 0) {
             await message.reply(
-                `「${relatedWorkName}」という元ネタは見つかりませんでした！`
+                `「${relatedWorkName}」という元ネタは見つかりませんでした。`
             );
             return;
         }
@@ -6478,7 +6692,7 @@ if (
                 .join('\n');
 
             await message.reply(
-                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+                `複数の候補が見つかりました。\n\n${candidates}\n\n対象を確認してください。`
             );
             return;
         }
@@ -6496,20 +6710,20 @@ if (
                 .join('\n');
 
             await message.reply(
-                `「${alias}」は既に登録済みの名前と一致しています！\n\n${candidates}`
+                `「${alias}」は既に登録済みの名前と一致しています。\n\n${candidates}`
             );
             return;
         }
 
         await message.reply(
-            `別名を追加しました！\n\n` +
+            `別名を追加しました。\n\n` +
             `📚 元ネタ：${target.name}\n` +
             `🔖 追加した別名：${alias}`
         );
 
     } catch (error) {
         console.error(error);
-        await message.reply('別名の追加に失敗しました！');
+        await message.reply('別名の追加に失敗しました。');
     }
 
     return;
@@ -6531,7 +6745,7 @@ if (
 
         if (nameMatches.length < 2) {
             await message.reply(
-                '変更前と変更後のキャラクター名を、それぞれ「」で囲んで教えてくださいね！\n' +
+                '変更前と変更後のキャラクター名を、それぞれ「」で囲んで教えてくださいね。\n' +
                 '例：「しの、キャラクター『○○』の名前を『△△』に変更して」'
             );
             return;
@@ -6574,10 +6788,10 @@ if (
 
             await message.reply(createChoicePayload(
                 userId,
-                `「${oldName}」という名前のキャラクターが複数見つかりました！\n\n` +
+                `「${oldName}」という名前のキャラクターが複数見つかりました。\n\n` +
                 `${candidates.join('\n\n')}\n\n` +
                 `どのキャラクターの名前を「${newName}」に変更しますか？` +
-                '番号で選んでくださいね！\n' +
+                '番号で選んでくださいね。\n' +
                 '（やめる場合は「キャンセル」と送ってください）',
                 candidateChoices(candidateLabels(candidates)),
                 characterRenameSelections
@@ -6610,7 +6824,7 @@ if (
 
         if (!nameMatch) {
             await message.reply(
-                '詳細を確認したいキャラクター名を「」で囲んで教えてくださいね！'
+                '詳細を確認したいキャラクター名を「」で囲んで教えてくださいね。'
             );
             return;
         }
@@ -6649,9 +6863,9 @@ if (
 
             await message.reply(createChoicePayload(
                 userId,
-                `「${name}」という名前のキャラクターが複数見つかりました！\n\n` +
+                `「${name}」という名前のキャラクターが複数見つかりました。\n\n` +
                 `${candidates.join('\n\n')}\n\n` +
-                'どのキャラクターか、番号で選んでくださいね！\n' +
+                'どのキャラクターか、番号で選んでくださいね。\n' +
                 '（やめる場合は「キャンセル」と送ってください）',
                 candidateChoices(candidateLabels(candidates)),
                 characterDetailSelections
@@ -6691,7 +6905,7 @@ if (
 
         if (!nameMatch) {
             await message.reply(
-                '検索したいキャラクター名を「」で囲んで教えてくださいね！'
+                '検索したいキャラクター名を「」で囲んで教えてくださいね。'
             );
             return;
         }
@@ -6729,7 +6943,7 @@ if (
             `🔎 **「${name}」のキャラクター検索結果**\n\n` +
             `${displayList.join('\n\n')}\n\n` +
             `見つかったキャラクター：${matches.length}件\n` +
-            '詳しく知りたい場合は「キャラクター『名前』の詳細を見せて」と聞いてくださいね！'
+            '詳しく知りたい場合は「キャラクター『名前』の詳細を見せて」と聞いてくださいね。'
         );
 
     } catch (error) {
@@ -6761,7 +6975,7 @@ if (
 
         if (!nameMatch) {
             await message.reply(
-                '関連作品を確認したいキャラクター名を「」で囲んで教えてくださいね！'
+                '関連作品を確認したいキャラクター名を「」で囲んで教えてくださいね。'
             );
             return;
         }
@@ -6800,9 +7014,9 @@ if (
 
             await message.reply(createChoicePayload(
                 userId,
-                `「${name}」という名前のキャラクターが複数見つかりました！\n\n` +
+                `「${name}」という名前のキャラクターが複数見つかりました。\n\n` +
                 `${candidates.join('\n\n')}\n\n` +
-                'どのキャラクターか、番号で選んでくださいね！\n' +
+                'どのキャラクターか、番号で選んでくださいね。\n' +
                 '（やめる場合は「キャンセル」と送ってください）',
                 candidateChoices(candidateLabels(candidates)),
                 characterArtworkSelections
@@ -6838,7 +7052,7 @@ if (
 
         if (!nameMatch) {
             await message.reply(
-                '詳細を確認したい元ネタ名を「」で囲んで教えてください！'
+                '詳細を確認したい元ネタ名を「」で囲んで教えてください。'
             );
             return;
         }
@@ -6848,7 +7062,7 @@ if (
 
         if (matches.length === 0) {
             await message.reply(
-                `「${name}」という元ネタは見つかりませんでした！`
+                `「${name}」という元ネタは見つかりませんでした。`
             );
             return;
         }
@@ -6859,7 +7073,7 @@ if (
                 .join('\n');
 
             await message.reply(
-                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+                `複数の候補が見つかりました。\n\n${candidates}\n\n対象を確認してください。`
             );
             return;
         }
@@ -6881,7 +7095,7 @@ if (
 
     } catch (error) {
         console.error(error);
-        await message.reply('元ネタの詳細取得に失敗しました！');
+        await message.reply('元ネタの詳細取得に失敗しました。');
     }
 
     return;
@@ -6899,7 +7113,7 @@ if (
 
         if (nameMatches.length < 2) {
             await message.reply(
-                '変更前と変更後の元ネタ名を、それぞれ「」で囲んで教えてください！'
+                '変更前と変更後の元ネタ名を、それぞれ「」で囲んで教えてください。'
             );
             return;
         }
@@ -6911,7 +7125,7 @@ if (
 
         if (matches.length === 0) {
             await message.reply(
-                `「${oldName}」という元ネタは見つかりませんでした！`
+                `「${oldName}」という元ネタは見つかりませんでした。`
             );
             return;
         }
@@ -6922,7 +7136,7 @@ if (
                 .join('\n');
 
             await message.reply(
-                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+                `複数の候補が見つかりました。\n\n${candidates}\n\n対象を確認してください。`
             );
             return;
         }
@@ -6937,7 +7151,7 @@ if (
         if (!result.renamed) {
             if (result.unchanged) {
                 await message.reply(
-                    '指定された名前は、現在の正式名称と同じです！'
+                    '指定された名前は、現在の正式名称と同じです。'
                 );
                 return;
             }
@@ -6947,13 +7161,13 @@ if (
                 .join('\n');
 
             await message.reply(
-                `「${newName}」は既に別の元ネタで使用されています！\n\n${candidates}`
+                `「${newName}」は既に別の元ネタで使用されています。\n\n${candidates}`
             );
             return;
         }
 
         await message.reply(
-            `元ネタの正式名称を変更しました！\n\n` +
+            `元ネタの正式名称を変更しました。\n\n` +
             `変更前：${target.name}\n` +
             `変更後：${result.relatedWork.name}\n` +
             `登録ID：${result.relatedWork.id}`
@@ -6961,7 +7175,7 @@ if (
 
     } catch (error) {
         console.error(error);
-        await message.reply('元ネタの名前変更に失敗しました！');
+        await message.reply('元ネタの名前変更に失敗しました。');
     }
 
     return;
@@ -6982,7 +7196,7 @@ if (
 
         if (nameMatches.length < 2) {
             await message.reply(
-                '元ネタ名と削除する別名を、それぞれ「」で囲んで教えてください！'
+                '元ネタ名と削除する別名を、それぞれ「」で囲んで教えてください。'
             );
             return;
         }
@@ -6994,7 +7208,7 @@ if (
 
         if (matches.length === 0) {
             await message.reply(
-                `「${relatedWorkName}」という元ネタは見つかりませんでした！`
+                `「${relatedWorkName}」という元ネタは見つかりませんでした。`
             );
             return;
         }
@@ -7005,7 +7219,7 @@ if (
                 .join('\n');
 
             await message.reply(
-                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+                `複数の候補が見つかりました。\n\n${candidates}\n\n対象を確認してください。`
             );
             return;
         }
@@ -7019,20 +7233,20 @@ if (
 
         if (!result.removed) {
             await message.reply(
-                `「${alias}」という別名は「${target.name}」に登録されていません！`
+                `「${alias}」という別名は「${target.name}」に登録されていません。`
             );
             return;
         }
 
         await message.reply(
-            `別名を削除しました！\n\n` +
+            `別名を削除しました。\n\n` +
             `📚 元ネタ：${target.name}\n` +
             `🔖 削除した別名：${result.removedAlias}`
         );
 
     } catch (error) {
         console.error(error);
-        await message.reply('別名の削除に失敗しました！');
+        await message.reply('別名の削除に失敗しました。');
     }
 
     return;
@@ -7054,7 +7268,7 @@ if (
 
         if (!nameMatch) {
             await message.reply(
-                '削除する元ネタ名を「」で囲んで教えてください！'
+                '削除する元ネタ名を「」で囲んで教えてください。'
             );
             return;
         }
@@ -7064,7 +7278,7 @@ if (
 
         if (matches.length === 0) {
             await message.reply(
-                `「${name}」という元ネタは見つかりませんでした！`
+                `「${name}」という元ネタは見つかりませんでした。`
             );
             return;
         }
@@ -7075,7 +7289,7 @@ if (
                 .join('\n');
 
             await message.reply(
-                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+                `複数の候補が見つかりました。\n\n${candidates}\n\n対象を確認してください。`
             );
             return;
         }
@@ -7086,7 +7300,7 @@ if (
 
         if (!result.deleted) {
             await message.reply(
-                `「${target.name}」は作品に関連付けられているため削除できません！\n\n` +
+                `「${target.name}」は作品に関連付けられているため削除できません。\n\n` +
                 `関連作品数：${result.count}件\n` +
                 '先に作品との関連付けを解除してください。'
             );
@@ -7094,14 +7308,14 @@ if (
         }
 
         await message.reply(
-            `元ネタを削除しました！\n\n` +
+            `元ネタを削除しました。\n\n` +
             `📚 削除した名前：${result.relatedWork.name}\n` +
             `🆔 登録ID：${result.relatedWork.id}`
         );
 
     } catch (error) {
         console.error(error);
-        await message.reply('元ネタの削除に失敗しました！');
+        await message.reply('元ネタの削除に失敗しました。');
     }
 
     return;
@@ -7121,7 +7335,7 @@ if (
 
         if (nameMatches.length < 2) {
             await message.reply(
-                '作品のタイトルと元ネタ名を、それぞれ「」で囲んで教えてください！'
+                '作品のタイトルと元ネタ名を、それぞれ「」で囲んで教えてください。'
             );
             return;
         }
@@ -7138,14 +7352,14 @@ if (
 
         if (artworkMatches.length === 0) {
             await message.reply(
-                `「${artworkName}」という作品は見つかりませんでした！`
+                `「${artworkName}」という作品は見つかりませんでした。`
             );
             return;
         }
 
         if (artworkMatches.length > 1) {
             await message.reply(
-                `「${artworkName}」という名前の作品が複数あります。作品を特定してください！`
+                `「${artworkName}」という名前の作品が複数あります。作品を特定してください。`
             );
             return;
         }
@@ -7154,7 +7368,7 @@ if (
 
         if (relatedWorkMatches.length === 0) {
             await message.reply(
-                `「${relatedWorkName}」という元ネタは見つかりませんでした！`
+                `「${relatedWorkName}」という元ネタは見つかりませんでした。`
             );
             return;
         }
@@ -7165,7 +7379,7 @@ if (
                 .join('\n');
 
             await message.reply(
-                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+                `複数の候補が見つかりました。\n\n${candidates}\n\n対象を確認してください。`
             );
             return;
         }
@@ -7177,20 +7391,20 @@ if (
 
         if (!result.added) {
             await message.reply(
-                `「${artworkName}」には、既に「${relatedWorkMatches[0].name}」が関連付けられています！`
+                `「${artworkName}」には、既に「${relatedWorkMatches[0].name}」が関連付けられています。`
             );
             return;
         }
 
         await message.reply(
-            `元ネタを関連付けました！\n\n` +
+            `元ネタを関連付けました。\n\n` +
             `🎨 作品：${result.artwork.title}\n` +
             `📚 元ネタ：${result.relatedWork.name}`
         );
 
     } catch (error) {
         console.error(error);
-        await message.reply('元ネタの関連付けに失敗しました！');
+        await message.reply('元ネタの関連付けに失敗しました。');
     }
 
     return;
@@ -7212,7 +7426,7 @@ if (
 
         if (nameMatches.length < 2) {
             await message.reply(
-                '作品のタイトルと元ネタ名を、それぞれ「」で囲んで教えてください！'
+                '作品のタイトルと元ネタ名を、それぞれ「」で囲んで教えてください。'
             );
             return;
         }
@@ -7229,14 +7443,14 @@ if (
 
         if (artworkMatches.length === 0) {
             await message.reply(
-                `「${artworkName}」という作品は見つかりませんでした！`
+                `「${artworkName}」という作品は見つかりませんでした。`
             );
             return;
         }
 
         if (artworkMatches.length > 1) {
             await message.reply(
-                `「${artworkName}」という名前の作品が複数あります。作品を特定してください！`
+                `「${artworkName}」という名前の作品が複数あります。作品を特定してください。`
             );
             return;
         }
@@ -7245,7 +7459,7 @@ if (
 
         if (relatedWorkMatches.length === 0) {
             await message.reply(
-                `「${relatedWorkName}」という元ネタは見つかりませんでした！`
+                `「${relatedWorkName}」という元ネタは見つかりませんでした。`
             );
             return;
         }
@@ -7256,7 +7470,7 @@ if (
                 .join('\n');
 
             await message.reply(
-                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+                `複数の候補が見つかりました。\n\n${candidates}\n\n対象を確認してください。`
             );
             return;
         }
@@ -7268,20 +7482,20 @@ if (
 
         if (!result.removed) {
             await message.reply(
-                `「${artworkName}」には「${relatedWorkMatches[0].name}」が関連付けられていません！`
+                `「${artworkName}」には「${relatedWorkMatches[0].name}」が関連付けられていません。`
             );
             return;
         }
 
         await message.reply(
-            `元ネタとの関連付けを解除しました！\n\n` +
+            `元ネタとの関連付けを解除しました。\n\n` +
             `🎨 作品：${result.artwork.title}\n` +
             `📚 元ネタ：${result.relatedWork.name}`
         );
 
     } catch (error) {
         console.error(error);
-        await message.reply('元ネタの関連付け解除に失敗しました！');
+        await message.reply('元ネタの関連付け解除に失敗しました。');
     }
 
     return;
@@ -7299,7 +7513,7 @@ if (
 
         if (!nameMatch) {
             await message.reply(
-                '関連作品を確認したい元ネタ名を「」で囲んで教えてください！'
+                '関連作品を確認したい元ネタ名を「」で囲んで教えてください。'
             );
             return;
         }
@@ -7309,7 +7523,7 @@ if (
 
         if (matches.length === 0) {
             await message.reply(
-                `「${relatedWorkName}」という元ネタは見つかりませんでした！`
+                `「${relatedWorkName}」という元ネタは見つかりませんでした。`
             );
             return;
         }
@@ -7320,7 +7534,7 @@ if (
                 .join('\n');
 
             await message.reply(
-                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+                `複数の候補が見つかりました。\n\n${candidates}\n\n対象を確認してください。`
             );
             return;
         }
@@ -7331,7 +7545,7 @@ if (
 
         if (artworks.length === 0) {
             await message.reply(
-                `「${target.name}」に関連付けられた作品はまだありません！`
+                `「${target.name}」に関連付けられた作品はまだありません。`
             );
             return;
         }
@@ -7351,7 +7565,7 @@ if (
 
     } catch (error) {
         console.error(error);
-        await message.reply('関連作品一覧の取得に失敗しました！');
+        await message.reply('関連作品一覧の取得に失敗しました。');
     }
 
     return;
@@ -7366,7 +7580,7 @@ if (
     try {
         const made = await backupAllDataFiles();
         await message.reply(
-            'バックアップを作成しました！💾\n\n' +
+            'バックアップを作成しました。\n\n' +
             `対象ファイル：${made.length}件\n` +
             '保存場所は data/backups フォルダです。\n' +
             '各ファイルとも最新10世代まで残りますよ。'
@@ -7427,7 +7641,7 @@ if (
 
     } catch (error) {
         console.error(error);
-        await message.reply('アーカイブ情報の読み込みに失敗しました！');
+        await message.reply('アーカイブ情報の読み込みに失敗しました。');
     }
 
     return;
@@ -7444,7 +7658,7 @@ if (
         const artworks = JSON.parse(data);
 
         if (artworks.length === 0) {
-            await message.reply('まだ作品が登録されていません！');
+            await message.reply('まだ作品が登録されていません。');
             return;
         }
 
@@ -7477,7 +7691,7 @@ if (
 
     } catch (error) {
         console.error(error);
-        await message.reply('作者一覧の読み込みに失敗しました！');
+        await message.reply('作者一覧の読み込みに失敗しました。');
     }
 
     return;
@@ -7493,7 +7707,7 @@ if (
             const artworks = JSON.parse(data);
 
             if (artworks.length === 0) {
-                await message.reply('まだ作品が登録されていません！');
+                await message.reply('まだ作品が登録されていません。');
                 return;
             }
 
@@ -7515,7 +7729,7 @@ if (
                     `📚 **登録作品一覧**\n\n${display}\n\n` +
                     `全${artworks.length}作品\n\n` +
                     '下のプルダウンから作品を選ぶと、' +
-                    '詳細を表示しますよ！' +
+                    '詳細を表示しますよ。' +
                     (artworks.length > 25
                         ? '\n※プルダウンには先頭25作品まで' +
                           '表示しています。'
@@ -7526,7 +7740,7 @@ if (
 
         } catch (error) {
             console.error(error);
-            await message.reply('作品一覧の読み込みに失敗しました！');
+            await message.reply('作品一覧の読み込みに失敗しました。');
         }
 
         return;
@@ -7543,7 +7757,7 @@ if (
         const payload = await buildRandomArtworkPayload(userId);
 
         if (!payload) {
-            await message.reply('まだ作品が登録されていません！');
+            await message.reply('まだ作品が登録されていません。');
             return;
         }
 
@@ -7551,7 +7765,7 @@ if (
 
     } catch (error) {
         console.error(error);
-        await message.reply('作品の読み込みに失敗しました！');
+        await message.reply('作品の読み込みに失敗しました。');
     }
 
     return;
@@ -7578,7 +7792,7 @@ if (
             const keyword = authorMatch[1].trim();
 
             if (!keyword) {
-                await message.reply('検索したい作者名を入力してください！\n例：!search 島野');
+                await message.reply('検索したい作者名を入力してください。\n例：!search 島野');
                 return;
             }
 
@@ -7592,7 +7806,7 @@ if (
             );
 
             if (results.length === 0) {
-                await message.reply(`「${keyword}」の作品は見つかりませんでした！`);
+                await message.reply(`「${keyword}」の作品は見つかりませんでした。`);
                 return;
             }
 
@@ -7609,7 +7823,7 @@ if (
 
         } catch (error) {
             console.error(error);
-            await message.reply('作品の検索に失敗しました！');
+            await message.reply('作品の検索に失敗しました。');
         }
 
         return;
@@ -7678,7 +7892,7 @@ if (
             if (newAuthor) {
 
                 if (newAuthor.length > 100) {
-                    await message.reply('作者名は100文字以内でお願いします！');
+                    await message.reply('作者名は100文字以内でお願いします。');
                     return;
                 }
 
@@ -7688,7 +7902,7 @@ if (
                 await saveJsonFile(DATA_FILE, artworks);
 
                 await message.reply(
-                    `作者を変更しました！\n\n` +
+                    `作者を変更しました。\n\n` +
                     `作品：${artwork.title}\n` +
                     `変更前：${oldAuthor}\n` +
                     `変更後：${newAuthor}`
@@ -7705,7 +7919,7 @@ if (
                 });
 
                 await message.reply(
-                    `「${artwork.title}」の作者を変更するのですね！新しい作者名を教えてください。`
+                    `「${artwork.title}」の作者を変更するのですね。新しい作者名を教えてください。`
                 );
             }
 
@@ -7758,7 +7972,7 @@ if (
             });
 
             await message.reply(
-                `「${results[0].title}」を変更するのですね！新しいタイトルを教えてください。`
+                `「${results[0].title}」を変更するのですね。新しいタイトルを教えてください。`
             );
 
         } catch (error) {
@@ -7819,7 +8033,7 @@ if (
         });
 
         await message.reply(
-            `「${results[0].title}」に紹介文を追加するのですね！どんな内容にしましょうか？`
+            `「${results[0].title}」に紹介文を追加するのですね。どんな内容にしましょうか？`
         );
 
     } catch (error) {
@@ -7902,7 +8116,7 @@ const keyword = extractArtworkKeyword(commandText) ||
 
                 await message.reply({
                     content:
-                        `いくつか候補が見つかりました！\n\n${display}\n\n` +
+                        `いくつか候補が見つかりました。\n\n${display}\n\n` +
                         '下のプルダウンから選ぶか、作品のタイトルを' +
                         'もう少し詳しく教えてくださいね。',
                     components: candidateSelectRow
@@ -7927,7 +8141,7 @@ const keyword = extractArtworkKeyword(commandText) ||
 
     } catch (error) {
         console.error(error);
-        await message.reply('作品詳細の読み込みに失敗しました！');
+        await message.reply('作品詳細の読み込みに失敗しました。');
     }
 
     return;
@@ -7940,19 +8154,18 @@ const keyword = extractArtworkKeyword(commandText) ||
     // 無反応にせず、メニューボタン付きで案内する。
     // 候補選択・確認・入力の待機中は、そちらの返信を優先して出さない。
     if (shinoMatch && !hasPendingInteraction(userId)) {
-        if (/ありがとう|おはよう|こんにちは|こんばんは|お疲れ|おつかれ/
-            .test(commandText)) {
-            await message.reply(createMenuMessage(
-                'こちらこそ、いつもありがとうございます🎨\n' +
-                '何かお手伝いできることがあれば、' +
-                '下のボタンから選んでくださいね！'
-            ));
+        // 隠し返答（挨拶・お礼・日常の呼びかけ）
+        const hiddenReply = findShinoHiddenReply(
+            commandTextWithoutQuotedNames
+        );
+
+        if (hiddenReply) {
+            await message.reply(hiddenReply);
             return;
         }
 
         await message.reply(createMenuMessage(
-            'ごめんなさい、うまく聞き取れませんでした……。\n' +
-            'よかったら、下のボタンから選んでくださいね！'
+            pickShinoLine(SHINO_NOT_UNDERSTOOD)
         ));
         return;
     }
@@ -7974,7 +8187,7 @@ const keyword = extractArtworkKeyword(commandText) ||
     // 登録キャンセル（登録途中でない場合も従来通り返信する）
     if (message.content === '!cancel') {
         cancelRegistration(userId);
-        await message.reply('作品登録をキャンセルしました！');
+        await message.reply('作品登録をキャンセルしました。');
         return;
     }
 
@@ -7984,7 +8197,7 @@ const keyword = extractArtworkKeyword(commandText) ||
             const number = Number(numberText);
 
             if (!numberText || !Number.isInteger(number) || number < 1) {
-                await message.reply('作品番号を指定してください！\n例：!favorite 2');
+                await message.reply('作品番号を指定してください。\n例：!favorite 2');
                 return;
             }
 
@@ -7995,7 +8208,7 @@ const keyword = extractArtworkKeyword(commandText) ||
             const artwork = artworks[number - 1];
 
             if (!artwork) {
-                await message.reply('その番号の作品は見つかりませんでした！');
+                await message.reply('その番号の作品は見つかりませんでした。');
                 return;
             }
 
@@ -8015,7 +8228,7 @@ const keyword = extractArtworkKeyword(commandText) ||
             );
 
             if (alreadyFavorite) {
-                await message.reply('この作品はすでにお気に入り登録されています！');
+                await message.reply('この作品はすでにお気に入り登録されています。');
                 return;
             }
 
@@ -8028,14 +8241,14 @@ const keyword = extractArtworkKeyword(commandText) ||
             await saveJsonFile(FAVORITES_FILE, favorites);
 
             await message.reply(
-                `⭐ **お気に入り登録しました！**\n\n` +
+                `⭐ **お気に入り登録しました。**\n\n` +
                 `作品：${artwork.title}\n` +
                 `作者：${artwork.author}`
             );
 
         } catch (error) {
             console.error(error);
-            await message.reply('お気に入り登録に失敗しました！');
+            await message.reply('お気に入り登録に失敗しました。');
         }
 
         return;
@@ -8061,7 +8274,7 @@ const keyword = extractArtworkKeyword(commandText) ||
             );
 
             if (myFavorites.length === 0) {
-                await message.reply('まだお気に入り登録した作品がありません！');
+                await message.reply('まだお気に入り登録した作品がありません。');
                 return;
             }
 
@@ -8077,7 +8290,7 @@ const keyword = extractArtworkKeyword(commandText) ||
                 .filter(artwork => artwork);
 
             if (favoriteArtworks.length === 0) {
-                await message.reply('お気に入り作品が見つかりませんでした！');
+                await message.reply('お気に入り作品が見つかりませんでした。');
                 return;
             }
 
@@ -8097,7 +8310,7 @@ const keyword = extractArtworkKeyword(commandText) ||
                     `${display}\n\n` +
                     `お気に入り合計：${favoriteArtworks.length}作品\n\n` +
                     '下のプルダウンから作品を選ぶと、' +
-                    '詳細を表示しますよ！',
+                    '詳細を表示しますよ。',
                 components: favoriteSelectRow
                     ? [favoriteSelectRow]
                     : [],
@@ -8106,7 +8319,7 @@ const keyword = extractArtworkKeyword(commandText) ||
 
         } catch (error) {
             console.error(error);
-            await message.reply('お気に入り一覧の読み込みに失敗しました！');
+            await message.reply('お気に入り一覧の読み込みに失敗しました。');
         }
 
         return;
@@ -8121,7 +8334,7 @@ if (message.content.startsWith('!unfavorite')) {
 
         if (!number || !Number.isInteger(number)) {
             await message.reply(
-                '作品番号を指定してください！\n例：!unfavorite 2'
+                '作品番号を指定してください。\n例：!unfavorite 2'
             );
             return;
         }
@@ -8132,7 +8345,7 @@ if (message.content.startsWith('!unfavorite')) {
         const artwork = artworks[number - 1];
 
         if (!artwork) {
-            await message.reply('その番号の作品は見つかりませんでした！');
+            await message.reply('その番号の作品は見つかりませんでした。');
             return;
         }
 
@@ -8145,7 +8358,7 @@ if (message.content.startsWith('!unfavorite')) {
         );
 
         if (favoriteIndex === -1) {
-            await message.reply('この作品はお気に入り登録されていません！');
+            await message.reply('この作品はお気に入り登録されていません。');
             return;
         }
 
@@ -8154,14 +8367,14 @@ if (message.content.startsWith('!unfavorite')) {
         await saveJsonFile(FAVORITES_FILE, favorites);
 
         await message.reply(
-            `🗑️ **お気に入り解除完了！**\n\n` +
+            `🗑️ **お気に入り解除完了**\n\n` +
             `**${artwork.title}**\n` +
             `作者：${artwork.author}`
         );
 
     } catch (error) {
         console.error(error);
-        await message.reply('お気に入り解除に失敗しました！');
+        await message.reply('お気に入り解除に失敗しました。');
     }
 
     return;
@@ -8176,7 +8389,7 @@ if (message.content.startsWith('!comment ')) {
 
         if (!Number.isInteger(number) || number <= 0 || !commentText) {
             await message.reply(
-                '作品番号とコメントを入力してください！\n例：!comment 2 この色使い好き！'
+                '作品番号とコメントを入力してください。\n例：!comment 2 この色使い好き！'
             );
             return;
         }
@@ -8186,7 +8399,7 @@ if (message.content.startsWith('!comment ')) {
         const artwork = artworks[number - 1];
 
         if (!artwork) {
-            await message.reply('その番号の作品は見つかりませんでした！');
+            await message.reply('その番号の作品は見つかりませんでした。');
             return;
         }
 
@@ -8205,14 +8418,14 @@ if (message.content.startsWith('!comment ')) {
         await saveJsonFile(COMMENTS_FILE, comments);
 
         await message.reply(
-            `💬 **コメントを保存しました！**\n\n` +
+            `💬 **コメントを保存しました。**\n\n` +
             `作品：${artwork.title}\n` +
             `コメント：${commentText}`
         );
 
     } catch (error) {
         console.error(error);
-        await message.reply('コメントの保存に失敗しました！');
+        await message.reply('コメントの保存に失敗しました。');
     }
 
     return;
@@ -8252,7 +8465,7 @@ if (message.content.startsWith('!comment ')) {
             authorEdits.delete(userId);
 
             await message.reply(
-                `作品の作者を変更しました！\n\n` +
+                `作品の作者を変更しました。\n\n` +
                 `作品：${artwork.title}\n` +
                 `変更前：${oldAuthor}\n` +
                 `変更後：${newAuthor}`
@@ -8304,7 +8517,7 @@ if (message.content.startsWith('!comment ')) {
             titleEdits.delete(userId);
 
             await message.reply(
-                `作品のタイトルを変更しました！\n\n` +
+                `作品のタイトルを変更しました。\n\n` +
                 `変更前：${oldTitle}\n` +
                 `変更後：${newTitle}`
             );
@@ -8350,7 +8563,7 @@ if (message.content.startsWith('!comment ')) {
             descriptionEdits.delete(userId);
 
             await message.reply(
-                `紹介文を追加しました！\n\n` +
+                `紹介文を追加しました。\n\n` +
                 `**作品：** ${artwork.title}\n` +
                 `**紹介文：** ${newDescription}`
             );
@@ -8380,7 +8593,7 @@ if (message.content.startsWith('!comment ')) {
     if (message.content.trim()) {
         await message.reply({
             content:
-                '作品登録の途中ですよ！\n' +
+                '作品登録の途中ですよ。\n' +
                 '上のボタンやプルダウンから選んでくださいね。' +
                 'やめる場合は下のキャンセルボタンか、' +
                 '「キャンセル」と送ってください。',
@@ -8510,13 +8723,13 @@ const mgmtTagPanel = async () => {
             '🏷️ **タグ管理**\n\n' +
             (tags.length > 0
                 ? 'プルダウンからタグを選ぶと、作品一覧・名前変更・' +
-                  '削除のボタンが出ますよ！' +
+                  '削除のボタンが出ますよ。' +
                   (tags.length > 25
                       ? '\n※プルダウンには先頭25件まで表示しています。' +
                         'それ以外は言い方で操作できます。'
                       : '')
                 : 'まだタグが登録されていません。\n' +
-                  '「➕ 新しいタグを登録」からどうぞ！'),
+                  '「➕ 新しいタグを登録」からどうぞ。'),
         components: rows
     };
 };
@@ -8581,7 +8794,7 @@ const mgmtCharacterPanel = async () => {
         content:
             '👤 **キャラクター・元ネタ管理**\n\n' +
             'プルダウンから対象を選ぶと、詳細・名前変更・別名・' +
-            '削除などのボタンが出ますよ！' +
+            '削除などのボタンが出ますよ。' +
             (over
                 ? '\n※プルダウンには先頭25件まで表示しています。' +
                   'それ以外は言い方で操作できます。'
@@ -8598,7 +8811,7 @@ const mgmtTagTargetPanel = async (tag) => {
         content:
             `🏷️ **タグ「${tag.name}」**\n\n` +
             `使用作品：${artworks.length}件\n\n` +
-            '下のボタンから操作できますよ！',
+            '下のボタンから操作できますよ。',
         components: [
             new ActionRowBuilder().addComponents(
                 mgmtButton(`mgmt_tag_artworks_${tag.id}`,
@@ -8625,7 +8838,7 @@ const mgmtCharacterTargetPanel = async (character) => {
             `👤 **キャラクター「${character.name}」**\n\n` +
             `📚 元ネタ：${relatedWorks.map(w => w.name).join('、') || '未設定'}\n` +
             `🔖 別名：${(character.aliases || []).join('、') || 'なし'}\n\n` +
-            '下のボタンから操作できますよ！',
+            '下のボタンから操作できますよ。',
         components: [
             new ActionRowBuilder().addComponents(
                 mgmtButton(`mgmt_char_detail_${character.id}`,
@@ -8662,7 +8875,7 @@ const mgmtRelatedTargetPanel = async (work) => {
             `🔖 別名：${(work.aliases || []).join('、') || 'なし'}\n` +
             `👤 キャラクター：${characters.length}件\n` +
             `🎨 関連作品：${usage.count}件\n\n` +
-            '下のボタンから操作できますよ！',
+            '下のボタンから操作できますよ。',
         components: [
             new ActionRowBuilder().addComponents(
                 mgmtButton(`mgmt_rel_detail_${work.id}`,
@@ -8751,7 +8964,7 @@ const runMgmtCommand = async (interaction, content) => {
 
     if (!responded) {
         await interaction.update({
-            content: '受け付けました！',
+            content: '受け付けました。',
             components: []
         });
     }
@@ -9153,7 +9366,7 @@ const handleInteraction = async (interaction) => {
                 await interaction.reply({
                     content: expired
                         ? 'この選択はすでに終わっているか、' +
-                          '時間が経って無効になっています！\n' +
+                          '時間が経って無効になっています。\n' +
                           'もう一度最初からお願いしますね。'
                         : 'この選択は他の方が進めているものなので、' +
                           '操作できません。',
@@ -9203,7 +9416,7 @@ const handleInteraction = async (interaction) => {
             await handleMessage(fakeMessage);
             if (!responded) {
                 await interaction.update({
-                    content: '受け付けました！',
+                    content: '受け付けました。',
                     components: []
                 });
             }
@@ -9253,8 +9466,8 @@ const handleInteraction = async (interaction) => {
                         ? 'この登録は他の方が進めているものなので、' +
                           '操作できません。\n' +
                           'ご自分の作品は「しの、メニュー」の' +
-                          '「🎨 作品を登録」からどうぞ！'
-                        : 'この作品登録はすでに終了しているようです！\n' +
+                          '「🎨 作品を登録」からどうぞ。'
+                        : 'この作品登録はすでに終了しているようです。\n' +
                           'もう一度「しの、登録して」から' +
                           '始めてくださいね。',
                     flags: MessageFlags.Ephemeral
@@ -9278,7 +9491,7 @@ const handleInteraction = async (interaction) => {
 
                 await interaction.update({
                     content:
-                        '作品登録をキャンセルしました！\n' +
+                        '作品登録をキャンセルしました。\n' +
                         'また登録したくなったら「しの、登録して」と' +
                         '声をかけてくださいね。',
                     components: [],
@@ -9354,7 +9567,7 @@ const handleInteraction = async (interaction) => {
 
                     await interaction.update({
                         content:
-                            '新しい元ネタですね！\n' +
+                            '新しい元ネタですね。\n' +
                             '元ネタの名前をチャットで送ってください。',
                         components: [regCancelRow(registration)]
                     });
@@ -9407,7 +9620,7 @@ const handleInteraction = async (interaction) => {
 
                     await interaction.update({
                         content:
-                            '新しいキャラクターですね！\n' +
+                            '新しいキャラクターですね。\n' +
                             'キャラクターの名前をチャットで' +
                             '送ってください。',
                         components: [regCancelRow(registration)]
@@ -9468,7 +9681,7 @@ const handleInteraction = async (interaction) => {
 
                 await interaction.update({
                     content:
-                        '分かりました！\n' +
+                        '分かりました。\n' +
                         'キャラクターの名前をもう一度' +
                         'チャットで送ってください。',
                     components: [regCancelRow(registration)]
@@ -9584,7 +9797,7 @@ const handleInteraction = async (interaction) => {
 
                     await interaction.update({
                         content:
-                            '新しいタグですね！\n' +
+                            '新しいタグですね。\n' +
                             'タグの名前をチャットで送ってください。',
                         components: [regCancelRow(registration)]
                     });
@@ -9813,7 +10026,7 @@ const handleInteraction = async (interaction) => {
 
                 if (!payload) {
                     await replyEphemeral(
-                        'まだ作品が登録されていません！'
+                        'まだ作品が登録されていません。'
                     );
                     return;
                 }
@@ -9832,7 +10045,7 @@ const handleInteraction = async (interaction) => {
                     pendingArtworkNewTags.delete(targetId);
                     await replyEphemeral(
                         'この確認はすでに終わっているか、' +
-                        '時間が経って無効になっています！\n' +
+                        '時間が経って無効になっています。\n' +
                         'もう一度作品詳細の「🏷️ タグを追加」から' +
                         'お願いしますね。'
                     );
@@ -9845,7 +10058,7 @@ const handleInteraction = async (interaction) => {
                 if (action === 'tagcancel') {
                     await interaction.editReply({
                         content:
-                            '新しいタグの登録をキャンセルしました！',
+                            '新しいタグの登録をキャンセルしました。',
                         components: []
                     });
                     return;
@@ -9875,11 +10088,11 @@ const handleInteraction = async (interaction) => {
 
                 await interaction.editReply({
                     content: result.added
-                        ? '作品にタグを追加しました！\n\n' +
+                        ? '作品にタグを追加しました。\n\n' +
                           `🎨 作品：${artwork.title}\n` +
                           `🏷️ 追加したタグ：${tag.name}`
                         : `作品「${artwork.title}」には、既にタグ` +
-                          `「${tag.name}」が付いています！`,
+                          `「${tag.name}」が付いています。`,
                     components: [artworkDetailReturnRow(artwork)]
                 });
                 return;
@@ -9954,10 +10167,10 @@ const handleInteraction = async (interaction) => {
 
                 await interaction.followUp({
                     content: added
-                        ? `⭐ 「${artwork.title}」を` +
-                          'お気に入りに追加しました！'
-                        : `「${artwork.title}」をお気に入りから` +
-                          '外しました！',
+                        ? `「${artwork.title}」を` +
+                          pickShinoLine(SHINO_FAVORITE_ADDED)
+                        : `「${artwork.title}」を` +
+                          'お気に入りから外しました。',
                     flags: MessageFlags.Ephemeral
                 });
                 return;
@@ -10004,7 +10217,7 @@ const handleInteraction = async (interaction) => {
             // プルダウン画面のキャンセル
             if (action === 'cancelprompt') {
                 await interaction.update({
-                    content: 'キャンセルしました！',
+                    content: 'キャンセルしました。',
                     components: []
                 });
                 return;
@@ -10063,7 +10276,7 @@ const handleInteraction = async (interaction) => {
 
                 if (addedNames.length > 0) {
                     lines.push(
-                        '作品にタグを追加しました！\n\n' +
+                        '作品にタグを追加しました。\n\n' +
                         `🎨 作品：${artwork.title}\n` +
                         `🏷️ 追加したタグ：${addedNames.join('、')}`
                     );
@@ -10073,7 +10286,7 @@ const handleInteraction = async (interaction) => {
                     lines.push(
                         `作品「${artwork.title}」には、既にタグ` +
                         `「${alreadyNames.join('、')}」が` +
-                        '付いています！'
+                        '付いています。'
                     );
                 }
 
@@ -10120,7 +10333,7 @@ const handleInteraction = async (interaction) => {
 
                 if (addedNames.length > 0) {
                     lines.push(
-                        '作品にキャラクターを追加しました！\n\n' +
+                        '作品にキャラクターを追加しました。\n\n' +
                         `🎨 作品：${artwork.title}\n` +
                         `👤 キャラクター：${addedNames.join('、')}`
                     );
@@ -10130,7 +10343,7 @@ const handleInteraction = async (interaction) => {
                     lines.push(
                         `作品「${artwork.title}」には、既に` +
                         `キャラクター「${alreadyNames.join('、')}」` +
-                        'が関連付けられています！'
+                        'が関連付けられています。'
                     );
                 }
 
@@ -10198,7 +10411,7 @@ const handleInteraction = async (interaction) => {
 
                 await interaction.followUp({
                     content:
-                        '紹介文を更新しました！\n\n' +
+                        '紹介文を更新しました。\n\n' +
                         `**作品：** ${freshArtwork.title}\n` +
                         `**紹介文：** ${description}`,
                     flags: MessageFlags.Ephemeral
@@ -10266,7 +10479,7 @@ const handleInteraction = async (interaction) => {
 
                 await interaction.followUp({
                     content:
-                        '💬 **コメントを保存しました！**\n\n' +
+                        '💬 **コメントを保存しました。**\n\n' +
                         `作品：${artwork.title}\n` +
                         `コメント：${commentText}`,
                     flags: MessageFlags.Ephemeral
@@ -10332,12 +10545,12 @@ const handleInteraction = async (interaction) => {
 
                     await interaction.editReply({
                         content: prefix + (result.added
-                            ? '作品にタグを追加しました！\n\n' +
+                            ? '作品にタグを追加しました。\n\n' +
                               `🎨 作品：${artwork.title}\n` +
                               `🏷️ 追加したタグ：${matches[0].name}`
                             : `作品「${artwork.title}」には、既に` +
                               `タグ「${matches[0].name}」が` +
-                              '付いています！'),
+                              '付いています。'),
                         components: [
                             artworkDetailReturnRow(artwork)
                         ]
@@ -10362,7 +10575,7 @@ const handleInteraction = async (interaction) => {
 
                     await interaction.editReply({
                         content: prefix +
-                            '似たタグが見つかりました！\n\n' +
+                            '似たタグが見つかりました。\n\n' +
                             similarTags.slice(0, 5)
                                 .map(tag => `・${tag.name}`)
                                 .join('\n') +
@@ -10399,11 +10612,11 @@ const handleInteraction = async (interaction) => {
 
                 await interaction.editReply({
                     content: prefix + (result.added
-                        ? '新しいタグを登録して、作品に追加しました！\n\n' +
+                        ? '新しいタグを登録して、作品に追加しました。\n\n' +
                           `🎨 作品：${artwork.title}\n` +
                           `🏷️ 追加したタグ：${tag.name}`
                         : `作品「${artwork.title}」には、既にタグ` +
-                          `「${tag.name}」が付いています！`),
+                          `「${tag.name}」が付いています。`),
                     components: [artworkDetailReturnRow(artwork)]
                 });
                 return;
@@ -10519,7 +10732,7 @@ const handleInteraction = async (interaction) => {
     if (!registration || registration.stage !== 'author' ||
         (ownerToken && registration.token !== ownerToken)) {
         await interaction.reply({
-            content: 'この作品登録はすでに終了しているようです！',
+            content: 'この作品登録はすでに終了しているようです。',
             flags: MessageFlags.Ephemeral
         });
         return;
@@ -10547,7 +10760,7 @@ const handleInteraction = async (interaction) => {
             await interaction.editReply({
                 content:
                     '作者情報を取得できませんでした。' +
-                    'もう一度登録してください！',
+                    'もう一度登録してください。',
                 components: []
             });
             return;
@@ -10560,7 +10773,7 @@ const handleInteraction = async (interaction) => {
 
         await interaction.editReply({
             content:
-                '新しい作者名をチャットで入力してください！',
+                '新しい作者名をチャットで入力してください。',
             components: [regCancelRow(registration)]
         });
 
@@ -10570,7 +10783,7 @@ const handleInteraction = async (interaction) => {
     // 作者を確定できない選択
     else {
         await interaction.editReply({
-            content: '選択内容を認識できませんでした！',
+            content: '選択内容を認識できませんでした。',
             components: []
         });
         return;

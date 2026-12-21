@@ -2288,6 +2288,8 @@ const MENU_CATEGORY_HELP = {
         '・「しの、作品『○○』のタイトルを変更して」\n' +
         '・「しの、作品『○○』の作者を変更して」\n' +
         '・「しの、作品『○○』に紹介文を追加して」\n\n' +
+        '作品詳細の下のボタンから、お気に入り・タグ追加・' +
+        'コメントなどもできますよ！\n\n' +
         '作品を新しく登録したいときは、下の「🎨 作品を登録」' +
         'ボタンを押してくださいね！',
     tags:
@@ -3030,6 +3032,478 @@ const handleRegistrationImage = async (message, registration) => {
         );
     }
 };
+
+// ===== 作品詳細からの操作ボタン（直感的UI改善・第4段階） =====
+// 詳細表示に「お気に入り／タグを追加／キャラクターを追加／
+// 紹介文を編集／コメントする」ボタンを付ける。ボタンには作品IDを
+// 埋め込むため、古い詳細メッセージのボタンでも作品を特定できる。
+// 押せるのはグループ全員（3人のグループで共有するアーカイブのため）。
+// お気に入りは押した人自身のものとして切り替わる。
+// 既存の言い方・英語コマンド（!favorite など）も従来通り残す。
+
+// 新しいタグの似た候補確認・タグ追加の途中結果を保持する
+const pendingArtworkNewTags = new Map();
+const pendingArtworkTagResults = new Map();
+
+// お気に入り一覧を読み込む（ファイルがなければ空として扱う）
+const loadFavorites = async () => {
+    try {
+        const data = await fs.readFile(FAVORITES_FILE, 'utf8');
+        return JSON.parse(data);
+    } catch (error) {
+        if (error.code === 'ENOENT') {
+            return [];
+        }
+
+        throw error;
+    }
+};
+
+const saveFavorites = async (favorites) => {
+    await fs.mkdir(path.dirname(FAVORITES_FILE), {
+        recursive: true
+    });
+
+    await fs.writeFile(
+        FAVORITES_FILE,
+        JSON.stringify(favorites, null, 2),
+        'utf8'
+    );
+};
+
+// コメント一覧を読み込む（ファイルがなければ空として扱う）
+const loadComments = async () => {
+    try {
+        const data = await fs.readFile(COMMENTS_FILE, 'utf8');
+        return JSON.parse(data);
+    } catch (error) {
+        if (error.code === 'ENOENT') {
+            return [];
+        }
+
+        throw error;
+    }
+};
+
+const saveComments = async (comments) => {
+    await fs.mkdir(path.dirname(COMMENTS_FILE), {
+        recursive: true
+    });
+
+    await fs.writeFile(
+        COMMENTS_FILE,
+        JSON.stringify(comments, null, 2),
+        'utf8'
+    );
+};
+
+// 作品詳細の操作ボタン行を作る
+// お気に入りボタンは、表示を出した人（または最後に押した人）の
+// 状態でラベルを切り替える。押した場合は押した人基準で切り替わる。
+const artworkDetailButtons = (artwork, isFavorite, withRandom) => {
+    if (!artwork.id) {
+        return [];
+    }
+
+    const button = (action, label, style) =>
+        new ButtonBuilder()
+            .setCustomId(`art_${action}_${artwork.id}`)
+            .setLabel(label)
+            .setStyle(style);
+
+    const secondRow = [
+        button(
+            'desc',
+            '📝 紹介文を編集',
+            ButtonStyle.Secondary
+        ),
+        button(
+            'comment',
+            '💬 コメントする',
+            ButtonStyle.Secondary
+        )
+    ];
+
+    if (withRandom) {
+        secondRow.push(new ButtonBuilder()
+            .setCustomId('art_random')
+            .setLabel('🎲 もう一度ランダム')
+            .setStyle(ButtonStyle.Secondary));
+    }
+
+    return [
+        new ActionRowBuilder().addComponents(
+            button(
+                'fav',
+                isFavorite
+                    ? '⭐ お気に入り解除'
+                    : '☆ お気に入り',
+                isFavorite
+                    ? ButtonStyle.Success
+                    : ButtonStyle.Primary
+            ),
+            button(
+                'tags',
+                '🏷️ タグを追加',
+                ButtonStyle.Secondary
+            ),
+            button(
+                'chars',
+                '👤 キャラクターを追加',
+                ButtonStyle.Secondary
+            )
+        ),
+        new ActionRowBuilder().addComponents(secondRow)
+    ];
+};
+
+// 作品詳細の表示ペイロードを作る
+// includeFiles が false の場合は画像添付を付けない
+// （既存メッセージの更新時に添付をそのまま残すため）。
+const buildArtworkDetailPayload = async (
+    artwork,
+    artworks,
+    userId,
+    options = {}
+) => {
+    const number =
+        artworks.findIndex(item => item.id === artwork.id) + 1;
+    const date =
+        new Date(artwork.createdAt).toLocaleString('ja-JP');
+    const registeredBy = artwork.registeredBy || '登録者不明';
+    const descriptionDisplay = artwork.description
+        ? artwork.description
+        : '紹介文はまだありません。';
+
+    const comments = await loadComments();
+    const artworkComments = comments.filter(
+        item => item.artworkId === artwork.id
+    );
+    const shownComments = artworkComments.slice(-10);
+
+    const commentDisplay = artworkComments.length === 0
+        ? 'まだコメントはありません！'
+        : shownComments.map((item, index) => {
+            const commentDate =
+                new Date(item.createdAt).toLocaleString('ja-JP');
+
+            return (
+                `**${artworkComments.length - shownComments.length +
+                    index + 1}. ${item.userName}**\n` +
+                `${item.comment}\n` +
+                `投稿日時：${commentDate}`
+            );
+        }).join('\n\n') +
+        (artworkComments.length > shownComments.length
+            ? `\n\n※コメントは最新${shownComments.length}件を` +
+              '表示しています。'
+            : '');
+
+    const artworkTags = await getTagsByArtwork(artwork);
+    const tagDisplay =
+        artworkTags.map(tag => tag.name).join('、') || 'なし';
+
+    const artworkRelatedWorks =
+        await getArtworkRelatedWorks(artwork);
+    const relatedWorkDisplay =
+        artworkRelatedWorks.map(item => item.name).join('、') ||
+        'なし';
+
+    const artworkCharacters =
+        await getArtworkCharacters(artwork);
+    const characterDisplay =
+        artworkCharacters.map(item => item.name).join('、') ||
+        'なし';
+
+    const favorites = await loadFavorites();
+    const isFavorite = favorites.some(item =>
+        item.userId === userId && item.artworkId === artwork.id
+    );
+
+    const payload = {
+        content:
+            `🖼️ **作品詳細：${number}番**\n\n` +
+            `**タイトル：** ${artwork.title}\n` +
+            `**作者：** ${artwork.author}\n` +
+            `**登録者：** ${registeredBy}\n` +
+            `**登録日時：** ${date}\n` +
+            `📚 **元ネタ：** ${relatedWorkDisplay}\n` +
+            `👤 **キャラクター：** ${characterDisplay}\n` +
+            `🏷️ **タグ：** ${tagDisplay}\n\n` +
+            `📝 **紹介文：**\n${descriptionDisplay}\n\n` +
+            `💬 **コメント一覧（${artworkComments.length}件）**\n\n` +
+            `${commentDisplay}\n\n` +
+            '下のボタンから、お気に入りやタグ追加なども' +
+            'できますよ！',
+        components: artworkDetailButtons(artwork, isFavorite),
+        allowedMentions: { parse: [] }
+    };
+
+    if (options.includeFiles !== false && artwork.imageFile) {
+        payload.files = [path.join(UPLOAD_DIR, artwork.imageFile)];
+    }
+
+    return payload;
+};
+
+// 作品一覧から詳細へ飛べるプルダウンを作る（最大25件）
+const artworkListSelectRow = (artworks, placeholder) => {
+    const shown = artworks.slice(0, 25);
+
+    if (shown.length === 0) {
+        return null;
+    }
+
+    const menu = new StringSelectMenuBuilder()
+        .setCustomId('art_listselect')
+        .setPlaceholder(
+            placeholder || '作品を選ぶと詳細を表示します'
+        )
+        .addOptions(shown.map((artwork, index) => ({
+            label: truncateOption(
+                `${index + 1}. ${artwork.title}`
+            ),
+            description: truncateOption(
+                `作者：${artwork.author || '作者不明'}`
+            ),
+            value: String(artwork.id)
+        })));
+
+    return new ActionRowBuilder().addComponents(menu);
+};
+
+// ランダム表示のペイロードを作る（操作ボタン付き）
+const buildRandomArtworkPayload = async (userId) => {
+    const artworks = await loadArtworks();
+
+    if (artworks.length === 0) {
+        return null;
+    }
+
+    const artwork = artworks[
+        Math.floor(Math.random() * artworks.length)
+    ];
+
+    const artworkTags = await getTagsByArtwork(artwork);
+    const tagDisplay =
+        artworkTags.map(tag => tag.name).join('、') || 'なし';
+
+    const artworkRelatedWorks =
+        await getArtworkRelatedWorks(artwork);
+    const relatedWorkDisplay =
+        artworkRelatedWorks.map(item => item.name).join('、') ||
+        'なし';
+
+    const artworkCharacters =
+        await getArtworkCharacters(artwork);
+    const characterDisplay =
+        artworkCharacters.map(item => item.name).join('、') ||
+        'なし';
+
+    const favorites = await loadFavorites();
+    const isFavorite = favorites.some(item =>
+        item.userId === userId && item.artworkId === artwork.id
+    );
+
+    const payload = {
+        content:
+            `🎲 **過去作品を発掘！**\n\n` +
+            `**${artwork.title}**\n` +
+            `作者：${artwork.author}\n` +
+            `📚 元ネタ：${relatedWorkDisplay}\n` +
+            `👤 キャラクター：${characterDisplay}\n` +
+            `🏷️ タグ：${tagDisplay}`,
+        components: artworkDetailButtons(
+            artwork,
+            isFavorite,
+            true
+        ),
+        allowedMentions: { parse: [] }
+    };
+
+    if (artwork.imageFile) {
+        payload.files = [path.join(UPLOAD_DIR, artwork.imageFile)];
+    }
+
+    return payload;
+};
+
+// 詳細に戻るボタン行（操作結果の表示に付ける）
+const artworkDetailReturnRow = (artwork) =>
+    new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId(`art_detail_${artwork.id}`)
+            .setLabel('🖼️ 作品詳細を見る')
+            .setStyle(ButtonStyle.Primary)
+    );
+
+// タグ追加のプルダウン画面を作る
+const artworkTagSelectPayload = async (artwork) => {
+    const tags = await sortByRecentUse(
+        await loadTags(),
+        item => item.tagIds || []
+    );
+    const shown = tags.slice(0, 24);
+    const attachedIds = artwork.tagIds || [];
+
+    const menu = new StringSelectMenuBuilder()
+        .setCustomId(`art_tagsel_${artwork.id}`)
+        .setPlaceholder('追加するタグを選んでください（複数選択可）')
+        .setMinValues(1)
+        .setMaxValues(shown.length + 1)
+        .addOptions([
+            {
+                label: '新しいタグを登録する',
+                description: '名前を入力フォームで入力します',
+                value: 'new'
+            },
+            ...shown.map(tag => ({
+                label: truncateOption(tag.name),
+                description: attachedIds.includes(tag.id)
+                    ? 'すでに付いています'
+                    : '登録済みのタグ',
+                value: tag.id
+            }))
+        ]);
+
+    return {
+        content:
+            `🏷️ 作品「${artwork.title}」に追加するタグを` +
+            '選んでください。複数選べますよ。' +
+            (tags.length > shown.length
+                ? `\n※タグが多いため、よく使われている` +
+                  `${shown.length}件を表示しています。`
+                : ''),
+        components: [
+            new ActionRowBuilder().addComponents(menu),
+            new ActionRowBuilder().addComponents(
+                new ButtonBuilder()
+                    .setCustomId(`art_cancelprompt_${artwork.id}`)
+                    .setLabel('キャンセル')
+                    .setStyle(ButtonStyle.Secondary)
+            )
+        ]
+    };
+};
+
+// キャラクター追加のプルダウン画面を作る
+const artworkCharacterSelectPayload = async (artwork) => {
+    const characters = await sortByRecentUse(
+        await loadCharacters(),
+        item => item.characterIds || []
+    );
+    const shown = characters.slice(0, 25);
+    const relatedWorks = await loadRelatedWorks();
+    const attachedIds = artwork.characterIds || [];
+
+    if (shown.length === 0) {
+        return {
+            content:
+                '登録済みのキャラクターがまだありません！\n' +
+                '「しの、キャラクター『○○』を登録して」で' +
+                '先に登録してくださいね。',
+            components: [artworkDetailReturnRow(artwork)]
+        };
+    }
+
+    const menu = new StringSelectMenuBuilder()
+        .setCustomId(`art_charsel_${artwork.id}`)
+        .setPlaceholder(
+            '追加するキャラクターを選んでください（複数選択可）'
+        )
+        .setMinValues(1)
+        .setMaxValues(shown.length)
+        .addOptions(shown.map(character => {
+            const workNames = (character.relatedWorkIds || [])
+                .map(id => relatedWorks.find(
+                    work => work.id === id
+                ))
+                .filter(work => work)
+                .map(work => work.name)
+                .join('、');
+
+            return {
+                label: truncateOption(character.name),
+                description: truncateOption(
+                    attachedIds.includes(character.id)
+                        ? 'すでに付いています'
+                        : `元ネタ：${workNames || '未設定'}`
+                ),
+                value: character.id
+            };
+        }));
+
+    return {
+        content:
+            `👤 作品「${artwork.title}」に追加する` +
+            'キャラクターを選んでください。複数選べますよ。' +
+            (characters.length > shown.length
+                ? `\n※キャラクターが多いため、よく使われている` +
+                  `${shown.length}件を表示しています。`
+                : ''),
+        components: [
+            new ActionRowBuilder().addComponents(menu),
+            new ActionRowBuilder().addComponents(
+                new ButtonBuilder()
+                    .setCustomId(`art_cancelprompt_${artwork.id}`)
+                    .setLabel('キャンセル')
+                    .setStyle(ButtonStyle.Secondary)
+            )
+        ]
+    };
+};
+
+// 紹介文編集の入力フォーム
+const artworkDescriptionModal = (artwork) =>
+    new ModalBuilder()
+        .setCustomId(`art_descmodal_${artwork.id}`)
+        .setTitle('紹介文を編集')
+        .addComponents(
+            new ActionRowBuilder().addComponents(
+                new TextInputBuilder()
+                    .setCustomId('description')
+                    .setLabel('紹介文')
+                    .setStyle(TextInputStyle.Paragraph)
+                    .setMaxLength(1000)
+                    .setRequired(true)
+                    .setValue(artwork.description || '')
+            )
+        );
+
+// コメント投稿の入力フォーム
+const artworkCommentModal = (artwork) =>
+    new ModalBuilder()
+        .setCustomId(`art_commentmodal_${artwork.id}`)
+        .setTitle('作品にコメント')
+        .addComponents(
+            new ActionRowBuilder().addComponents(
+                new TextInputBuilder()
+                    .setCustomId('comment')
+                    .setLabel('コメント')
+                    .setStyle(TextInputStyle.Paragraph)
+                    .setMaxLength(1000)
+                    .setRequired(true)
+                    .setValue('')
+            )
+        );
+
+// 新しいタグ名の入力フォーム
+const artworkNewTagModal = (artwork) =>
+    new ModalBuilder()
+        .setCustomId(`art_newtagmodal_${artwork.id}`)
+        .setTitle('新しいタグを登録')
+        .addComponents(
+            new ActionRowBuilder().addComponents(
+                new TextInputBuilder()
+                    .setCustomId('tagname')
+                    .setLabel('タグの名前')
+                    .setStyle(TextInputStyle.Short)
+                    .setMaxLength(100)
+                    .setRequired(true)
+                    .setValue('')
+            )
+        );
+
 
 // 候補選択・確認・入力の待機中かどうか
 // 待機中の返信を邪魔しないよう、聞き取れなかった場合の案内は出さない。
@@ -6886,8 +7360,19 @@ if (
             );
         }).join('\n\n');
 
+            const listSelectRow = artworkListSelectRow(artworks);
+
             await message.reply({
-                content: `📚 **登録作品一覧**\n\n${display}\n\n全${artworks.length}作品`,
+                content:
+                    `📚 **登録作品一覧**\n\n${display}\n\n` +
+                    `全${artworks.length}作品\n\n` +
+                    '下のプルダウンから作品を選ぶと、' +
+                    '詳細を表示しますよ！' +
+                    (artworks.length > 25
+                        ? '\n※プルダウンには先頭25作品まで' +
+                          '表示しています。'
+                        : ''),
+                components: listSelectRow ? [listSelectRow] : [],
                 allowedMentions: { parse: [] }
             });
 
@@ -6900,56 +7385,21 @@ if (
     }
 
 
-// ランダムに作品を表示
+// ランダムに作品を表示（操作ボタン付き）
 if (
     commandText.includes('ランダム表示') ||
     commandText.includes('ランダムで作品') ||
     commandText.includes('適当に作品')
 ) {
     try {
-        const data = await fs.readFile(DATA_FILE, 'utf8');
-        const artworks = JSON.parse(data);
+        const payload = await buildRandomArtworkPayload(userId);
 
-        if (artworks.length === 0) {
+        if (!payload) {
             await message.reply('まだ作品が登録されていません！');
             return;
         }
 
-        // ランダムに1作品選ぶ
-        const artwork = artworks[
-            Math.floor(Math.random() * artworks.length)
-        ];
-
-        // タグを取得（tagIds が無い既存作品はタグなしとして扱う）
-        const artworkTags = await getTagsByArtwork(artwork);
-        const tagDisplay =
-            artworkTags.map(tag => tag.name).join('、') || 'なし';
-
-        const artworkRelatedWorks =
-            await getArtworkRelatedWorks(artwork);
-        const relatedWorkDisplay =
-            artworkRelatedWorks.map(item => item.name).join('、') ||
-            'なし';
-
-        const artworkCharacters =
-            await getArtworkCharacters(artwork);
-        const characterDisplay =
-            artworkCharacters.map(item => item.name).join('、') ||
-            'なし';
-
-        const imagePath = path.join(UPLOAD_DIR, artwork.imageFile);
-
-        // 画像付きで紹介
-        await message.reply({
-            content:
-                `🎲 **過去作品を発掘！**\n\n` +
-                `**${artwork.title}**\n` +
-                `作者：${artwork.author}\n` +
-                `📚 元ネタ：${relatedWorkDisplay}\n` +
-                `👤 キャラクター：${characterDisplay}\n` +
-                `🏷️ タグ：${tagDisplay}`,
-            files: [imagePath]
-        });
+        await message.reply(payload);
 
     } catch (error) {
         console.error(error);
@@ -7300,101 +7750,36 @@ const keyword = extractArtworkKeyword(commandText) ||
                     return `**${index + 1}. ${item.title}**（作者：${item.author}）`;
                 }).join('\n');
 
-                await message.reply(
-                    `いくつか候補が見つかりました！\n\n${display}\n\n作品のタイトルをもう少し詳しく教えてくださいね。`
-                );
+                const candidateSelectRow =
+                    artworkListSelectRow(
+                        results,
+                        '候補から作品を選んでください'
+                    );
+
+                await message.reply({
+                    content:
+                        `いくつか候補が見つかりました！\n\n${display}\n\n` +
+                        '下のプルダウンから選ぶか、作品のタイトルを' +
+                        'もう少し詳しく教えてくださいね。',
+                    components: candidateSelectRow
+                        ? [candidateSelectRow]
+                        : [],
+                    allowedMentions: { parse: [] }
+                });
                 return;
             }
 
             artwork = results[0];
         }
 
-        // 実際の作品番号を取得
-        const number = artworks.findIndex(item => item.id === artwork.id) + 1;
-
-
-        if (!artwork) {
-            await message.reply('その番号の作品は見つかりませんでした！');
-            return;
-        }
-
-        // 登録日時を整形
-        const date = new Date(artwork.createdAt).toLocaleString('ja-JP');
-
-        // 登録者を取得
-        const registeredBy = artwork.registeredBy || '登録者不明';
-
-
-// 紹介文を取得
-const descriptionDisplay = artwork.description
-    ? artwork.description
-    : '紹介文はまだありません。';
-
-
-        // コメントを読み込む
-        const commentData = await fs.readFile(COMMENTS_FILE, 'utf8');
-        const comments = JSON.parse(commentData);
-
-        // この作品に付いたコメントだけを取得
-        const artworkComments = comments.filter(
-            item => item.artworkId === artwork.id
+        // 作品詳細とコメントを画像付き・操作ボタン付きで表示
+        await message.reply(
+            await buildArtworkDetailPayload(
+                artwork,
+                artworks,
+                userId
+            )
         );
-
-        // コメント一覧を作成
-        let commentDisplay = '';
-
-        if (artworkComments.length === 0) {
-            commentDisplay = 'まだコメントはありません！';
-        } else {
-            commentDisplay = artworkComments.map((item, index) => {
-                const commentDate = new Date(item.createdAt).toLocaleString('ja-JP');
-
-                return (
-                    `**${index + 1}. ${item.userName}**\n` +
-                    `${item.comment}\n` +
-                    `投稿日時：${commentDate}`
-                );
-            }).join('\n\n');
-        }
-
-        // タグを取得（tagIds が無い既存作品はタグなしとして扱う）
-        const artworkTags = await getTagsByArtwork(artwork);
-        const tagDisplay =
-            artworkTags.map(tag => tag.name).join('、') || 'なし';
-
-        // 元ネタ・キャラクターを取得（無い既存作品は「なし」）
-        const artworkRelatedWorks =
-            await getArtworkRelatedWorks(artwork);
-        const relatedWorkDisplay =
-            artworkRelatedWorks.map(item => item.name).join('、') ||
-            'なし';
-
-        const artworkCharacters =
-            await getArtworkCharacters(artwork);
-        const characterDisplay =
-            artworkCharacters.map(item => item.name).join('、') ||
-            'なし';
-
-        const imagePath = path.join(UPLOAD_DIR, artwork.imageFile);
-
-        // 作品詳細とコメントを画像付きで表示
-        await message.reply({
-            content:
-                `🖼️ **作品詳細：${number}番**\n\n` +
-                `**タイトル：** ${artwork.title}\n` +
-                
-                `**作者：** ${artwork.author}\n` +
-                `**登録者：** ${registeredBy}\n` +
-                `**登録日時：** ${date}\n` +
-                `📚 **元ネタ：** ${relatedWorkDisplay}\n` +
-                `👤 **キャラクター：** ${characterDisplay}\n` +
-                `🏷️ **タグ：** ${tagDisplay}\n\n` +
-                `📝 **紹介文：**\n${descriptionDisplay}\n\n` +
-                `💬 **コメント一覧（${artworkComments.length}件）**\n\n` +
-
-                `${commentDisplay}`,
-            files: [imagePath]
-        });
 
     } catch (error) {
         console.error(error);
@@ -7561,11 +7946,23 @@ const descriptionDisplay = artwork.description
                 return `**${index + 1}. ${artwork.title}**\n作者：${artwork.author}`;
             }).join('\n\n');
 
-            await message.reply(
-                `⭐ **お気に入り作品一覧**\n\n` +
-                `${display}\n\n` +
-                `お気に入り合計：${favoriteArtworks.length}作品`
+            const favoriteSelectRow = artworkListSelectRow(
+                favoriteArtworks,
+                'お気に入り作品を選ぶと詳細を表示します'
             );
+
+            await message.reply({
+                content:
+                    `⭐ **お気に入り作品一覧**\n\n` +
+                    `${display}\n\n` +
+                    `お気に入り合計：${favoriteArtworks.length}作品\n\n` +
+                    '下のプルダウンから作品を選ぶと、' +
+                    '詳細を表示しますよ！',
+                components: favoriteSelectRow
+                    ? [favoriteSelectRow]
+                    : [],
+                allowedMentions: { parse: [] }
+            });
 
         } catch (error) {
             console.error(error);
@@ -8547,6 +8944,708 @@ client.on('interactionCreate', async (interaction) => {
 
         return;
     }
+
+    // 作品詳細からの操作ボタン・プルダウン・入力フォーム
+    // （直感的UI改善・第4段階）
+    // ボタンには作品IDが入っているため、古い詳細メッセージからでも
+    // 作品を特定できる。押せるのはグループ全員で、お気に入りは
+    // 押した人自身のものとして切り替わる。
+    if (interaction.customId.startsWith('art_')) {
+        const rest = interaction.customId.slice('art_'.length);
+        const separatorIndex = rest.indexOf('_');
+        const action = separatorIndex === -1
+            ? rest
+            : rest.slice(0, separatorIndex);
+        const targetId = separatorIndex === -1
+            ? ''
+            : rest.slice(separatorIndex + 1);
+        const userId = interaction.user.id;
+
+        const replyEphemeral = async (payload) => {
+            const normalized = typeof payload === 'string'
+                ? { content: payload }
+                : payload;
+
+            if (interaction.deferred || interaction.replied) {
+                return interaction.followUp({
+                    ...normalized,
+                    flags: MessageFlags.Ephemeral
+                });
+            }
+
+            return interaction.reply({
+                ...normalized,
+                flags: MessageFlags.Ephemeral
+            });
+        };
+
+        try {
+            // 作品一覧プルダウンから詳細へ
+            if (action === 'listselect') {
+                const artworkId = (interaction.values || [])[0];
+                const artworks = await loadArtworks();
+                const artwork = artworks.find(
+                    item => item.id === artworkId
+                );
+
+                if (!artwork) {
+                    await replyEphemeral(
+                        'その作品は見つかりませんでした……。' +
+                        '削除されているかもしれません。'
+                    );
+                    return;
+                }
+
+                await interaction.reply({
+                    ...(await buildArtworkDetailPayload(
+                        artwork,
+                        artworks,
+                        userId
+                    )),
+                    flags: MessageFlags.Ephemeral
+                });
+                return;
+            }
+
+            // もう一度ランダム表示（新しいメッセージで出す）
+            if (action === 'random') {
+                const payload =
+                    await buildRandomArtworkPayload(userId);
+
+                if (!payload) {
+                    await replyEphemeral(
+                        'まだ作品が登録されていません！'
+                    );
+                    return;
+                }
+
+                await interaction.reply(payload);
+                return;
+            }
+
+            // 似たタグの確認（新しいタグとして登録する／やめる）
+            if (action === 'tagok' || action === 'tagcancel') {
+                const pending = pendingArtworkNewTags.get(targetId);
+
+                if (!pending ||
+                    pending.expiresAt < Date.now() ||
+                    pending.userId !== userId) {
+                    pendingArtworkNewTags.delete(targetId);
+                    await replyEphemeral(
+                        'この確認はすでに終わっているか、' +
+                        '時間が経って無効になっています！\n' +
+                        'もう一度作品詳細の「🏷️ タグを追加」から' +
+                        'お願いしますね。'
+                    );
+                    return;
+                }
+
+                pendingArtworkNewTags.delete(targetId);
+                await interaction.deferUpdate();
+
+                if (action === 'tagcancel') {
+                    await interaction.editReply({
+                        content:
+                            '新しいタグの登録をキャンセルしました！',
+                        components: []
+                    });
+                    return;
+                }
+
+                const artworks = await loadArtworks();
+                const artwork = artworks.find(
+                    item => item.id === pending.artworkId
+                );
+
+                if (!artwork) {
+                    await interaction.editReply({
+                        content:
+                            'その作品は見つかりませんでした……。' +
+                            '削除されているかもしれません。',
+                        components: []
+                    });
+                    return;
+                }
+
+                const created = await createTag(pending.tagName);
+                const tag = created.created
+                    ? created.tag
+                    : created.matches[0];
+                const result =
+                    await addTagToArtwork(artwork.id, tag.id);
+
+                await interaction.editReply({
+                    content: result.added
+                        ? '作品にタグを追加しました！\n\n' +
+                          `🎨 作品：${artwork.title}\n` +
+                          `🏷️ 追加したタグ：${tag.name}`
+                        : `作品「${artwork.title}」には、既にタグ` +
+                          `「${tag.name}」が付いています！`,
+                    components: [artworkDetailReturnRow(artwork)]
+                });
+                return;
+            }
+
+            // ここから先は作品IDが対象
+            const artworks = await loadArtworks();
+            const artwork = artworks.find(
+                item => item.id === targetId
+            );
+
+            if (!artwork) {
+                await replyEphemeral(
+                    'その作品は見つかりませんでした……。' +
+                    '削除されているかもしれません。'
+                );
+                return;
+            }
+
+            // 操作結果から詳細を表示する
+            if (action === 'detail') {
+                await interaction.reply({
+                    ...(await buildArtworkDetailPayload(
+                        artwork,
+                        artworks,
+                        userId
+                    )),
+                    flags: MessageFlags.Ephemeral
+                });
+                return;
+            }
+
+            // お気に入りの追加／解除（押した人基準）
+            if (action === 'fav') {
+                await interaction.deferUpdate();
+
+                const favorites = await loadFavorites();
+                const favoriteIndex = favorites.findIndex(item =>
+                    item.userId === userId &&
+                    item.artworkId === artwork.id
+                );
+                let added;
+
+                if (favoriteIndex === -1) {
+                    favorites.push({
+                        userId: userId,
+                        artworkId: artwork.id
+                    });
+                    added = true;
+                } else {
+                    favorites.splice(favoriteIndex, 1);
+                    added = false;
+                }
+
+                await saveFavorites(favorites);
+
+                // 詳細表示を更新してボタンの状態を切り替える
+                // （画像添付はそのまま残すため files は付けない）
+                const freshArtworks = await loadArtworks();
+                const freshArtwork = freshArtworks.find(
+                    item => item.id === artwork.id
+                ) || artwork;
+
+                await interaction.editReply(
+                    await buildArtworkDetailPayload(
+                        freshArtwork,
+                        freshArtworks,
+                        userId,
+                        { includeFiles: false }
+                    )
+                );
+
+                await interaction.followUp({
+                    content: added
+                        ? `⭐ 「${artwork.title}」を` +
+                          'お気に入りに追加しました！'
+                        : `「${artwork.title}」をお気に入りから` +
+                          '外しました！',
+                    flags: MessageFlags.Ephemeral
+                });
+                return;
+            }
+
+            // タグ追加のプルダウンを出す（押した本人にだけ表示）
+            if (action === 'tags') {
+                await interaction.deferReply({
+                    flags: MessageFlags.Ephemeral
+                });
+                await interaction.editReply(
+                    await artworkTagSelectPayload(artwork)
+                );
+                return;
+            }
+
+            // キャラクター追加のプルダウンを出す
+            if (action === 'chars') {
+                await interaction.deferReply({
+                    flags: MessageFlags.Ephemeral
+                });
+                await interaction.editReply(
+                    await artworkCharacterSelectPayload(artwork)
+                );
+                return;
+            }
+
+            // 紹介文編集フォームを開く
+            if (action === 'desc') {
+                await interaction.showModal(
+                    artworkDescriptionModal(artwork)
+                );
+                return;
+            }
+
+            // コメント投稿フォームを開く
+            if (action === 'comment') {
+                await interaction.showModal(
+                    artworkCommentModal(artwork)
+                );
+                return;
+            }
+
+            // プルダウン画面のキャンセル
+            if (action === 'cancelprompt') {
+                await interaction.update({
+                    content: 'キャンセルしました！',
+                    components: []
+                });
+                return;
+            }
+
+            // タグ選択の送信
+            if (action === 'tagsel') {
+                const values = interaction.values || [];
+                const wantsNew = values.includes('new');
+                const selectedIds = values.filter(
+                    value => value !== 'new'
+                );
+
+                const addedNames = [];
+                const alreadyNames = [];
+
+                for (const tagId of selectedIds) {
+                    try {
+                        const result = await addTagToArtwork(
+                            artwork.id,
+                            tagId
+                        );
+
+                        if (result.added) {
+                            addedNames.push(result.tag.name);
+                        } else {
+                            alreadyNames.push(result.tag.name);
+                        }
+                    } catch (error) {
+                        console.error(error);
+                    }
+                }
+
+                if (wantsNew) {
+                    // 既存タグの結果は、新しいタグの入力後に
+                    // まとめて伝える
+                    pendingArtworkTagResults.set(
+                        `${userId}_${artwork.id}`,
+                        {
+                            addedNames: addedNames,
+                            alreadyNames: alreadyNames,
+                            expiresAt: Date.now() +
+                                15 * 60 * 1000
+                        }
+                    );
+
+                    await interaction.showModal(
+                        artworkNewTagModal(artwork)
+                    );
+                    return;
+                }
+
+                await interaction.deferUpdate();
+
+                const lines = [];
+
+                if (addedNames.length > 0) {
+                    lines.push(
+                        '作品にタグを追加しました！\n\n' +
+                        `🎨 作品：${artwork.title}\n` +
+                        `🏷️ 追加したタグ：${addedNames.join('、')}`
+                    );
+                }
+
+                if (alreadyNames.length > 0) {
+                    lines.push(
+                        `作品「${artwork.title}」には、既にタグ` +
+                        `「${alreadyNames.join('、')}」が` +
+                        '付いています！'
+                    );
+                }
+
+                await interaction.editReply({
+                    content: lines.join('\n\n') ||
+                        'タグは追加されませんでした。',
+                    components: [artworkDetailReturnRow(artwork)]
+                });
+                return;
+            }
+
+            // キャラクター選択の送信
+            if (action === 'charsel') {
+                const values = interaction.values || [];
+
+                await interaction.deferUpdate();
+
+                const addedNames = [];
+                const alreadyNames = [];
+
+                for (const characterId of values) {
+                    try {
+                        const result =
+                            await addCharacterToArtwork(
+                                artwork.id,
+                                characterId
+                            );
+
+                        if (result.added) {
+                            addedNames.push(
+                                result.character.name
+                            );
+                        } else {
+                            alreadyNames.push(
+                                result.character.name
+                            );
+                        }
+                    } catch (error) {
+                        console.error(error);
+                    }
+                }
+
+                const lines = [];
+
+                if (addedNames.length > 0) {
+                    lines.push(
+                        '作品にキャラクターを追加しました！\n\n' +
+                        `🎨 作品：${artwork.title}\n` +
+                        `👤 キャラクター：${addedNames.join('、')}`
+                    );
+                }
+
+                if (alreadyNames.length > 0) {
+                    lines.push(
+                        `作品「${artwork.title}」には、既に` +
+                        `キャラクター「${alreadyNames.join('、')}」` +
+                        'が関連付けられています！'
+                    );
+                }
+
+                await interaction.editReply({
+                    content: lines.join('\n\n') ||
+                        'キャラクターは追加されませんでした。',
+                    components: [artworkDetailReturnRow(artwork)]
+                });
+                return;
+            }
+
+            // 紹介文編集フォームの送信
+            if (action === 'descmodal') {
+                const description = interaction.fields
+                    .getTextInputValue('description').trim();
+
+                const fromMessage =
+                    typeof interaction.isFromMessage === 'function'
+                        ? interaction.isFromMessage()
+                        : Boolean(interaction.message);
+
+                if (fromMessage) {
+                    await interaction.deferUpdate();
+                } else {
+                    await interaction.deferReply({
+                        flags: MessageFlags.Ephemeral
+                    });
+                }
+
+                if (!description || description.length > 1000) {
+                    await replyEphemeral(
+                        '紹介文は1文字以上、1000文字以内で' +
+                        'お願いしますね。'
+                    );
+                    return;
+                }
+
+                const freshArtworks = await loadArtworks();
+                const freshArtwork = freshArtworks.find(
+                    item => item.id === artwork.id
+                );
+
+                if (!freshArtwork) {
+                    await replyEphemeral(
+                        'その作品は見つかりませんでした……。' +
+                        '削除されているかもしれません。'
+                    );
+                    return;
+                }
+
+                freshArtwork.description = description;
+
+                await fs.writeFile(
+                    DATA_FILE,
+                    JSON.stringify(freshArtworks, null, 2),
+                    'utf8'
+                );
+
+                if (fromMessage) {
+                    await interaction.editReply(
+                        await buildArtworkDetailPayload(
+                            freshArtwork,
+                            freshArtworks,
+                            userId,
+                            { includeFiles: false }
+                        )
+                    );
+                }
+
+                await interaction.followUp({
+                    content:
+                        '紹介文を更新しました！\n\n' +
+                        `**作品：** ${freshArtwork.title}\n` +
+                        `**紹介文：** ${description}`,
+                    flags: MessageFlags.Ephemeral
+                });
+                return;
+            }
+
+            // コメント投稿フォームの送信
+            if (action === 'commentmodal') {
+                const commentText = interaction.fields
+                    .getTextInputValue('comment').trim();
+
+                const fromMessage =
+                    typeof interaction.isFromMessage === 'function'
+                        ? interaction.isFromMessage()
+                        : Boolean(interaction.message);
+
+                if (fromMessage) {
+                    await interaction.deferUpdate();
+                } else {
+                    await interaction.deferReply({
+                        flags: MessageFlags.Ephemeral
+                    });
+                }
+
+                if (!commentText || commentText.length > 1000) {
+                    await replyEphemeral(
+                        'コメントは1文字以上、1000文字以内で' +
+                        'お願いしますね。'
+                    );
+                    return;
+                }
+
+                const comments = await loadComments();
+
+                comments.push({
+                    id: randomUUID(),
+                    artworkId: artwork.id,
+                    userId: userId,
+                    userName:
+                        interaction.member?.displayName ||
+                        interaction.user.globalName ||
+                        interaction.user.username,
+                    comment: commentText,
+                    createdAt: new Date().toISOString()
+                });
+
+                await saveComments(comments);
+
+                if (fromMessage) {
+                    const freshArtworks = await loadArtworks();
+                    const freshArtwork = freshArtworks.find(
+                        item => item.id === artwork.id
+                    ) || artwork;
+
+                    await interaction.editReply(
+                        await buildArtworkDetailPayload(
+                            freshArtwork,
+                            freshArtworks,
+                            userId,
+                            { includeFiles: false }
+                        )
+                    );
+                }
+
+                await interaction.followUp({
+                    content:
+                        '💬 **コメントを保存しました！**\n\n' +
+                        `作品：${artwork.title}\n` +
+                        `コメント：${commentText}`,
+                    flags: MessageFlags.Ephemeral
+                });
+                return;
+            }
+
+            // 新しいタグ名フォームの送信
+            if (action === 'newtagmodal') {
+                const tagName = interaction.fields
+                    .getTextInputValue('tagname').trim();
+
+                await interaction.deferUpdate();
+
+                const pendingKey = `${userId}_${artwork.id}`;
+                const pendingResult =
+                    pendingArtworkTagResults.get(pendingKey);
+                pendingArtworkTagResults.delete(pendingKey);
+
+                const prefixLines = [];
+
+                if (pendingResult &&
+                    pendingResult.expiresAt >= Date.now()) {
+                    if (pendingResult.addedNames.length > 0) {
+                        prefixLines.push(
+                            '🏷️ 追加したタグ：' +
+                            pendingResult.addedNames.join('、')
+                        );
+                    }
+
+                    if (pendingResult.alreadyNames.length > 0) {
+                        prefixLines.push(
+                            '既に付いていたタグ：' +
+                            pendingResult.alreadyNames.join('、')
+                        );
+                    }
+                }
+
+                const prefix = prefixLines.length > 0
+                    ? prefixLines.join('\n') + '\n\n'
+                    : '';
+
+                if (!tagName || tagName.length > 100) {
+                    await interaction.editReply({
+                        content: prefix +
+                            'タグの名前は1文字以上、100文字以内で' +
+                            'お願いしますね。',
+                        components: [
+                            artworkDetailReturnRow(artwork)
+                        ]
+                    });
+                    return;
+                }
+
+                // 既存タグと一致する場合はそのタグを追加する
+                const matches = await findTags(tagName);
+
+                if (matches.length > 0) {
+                    const result = await addTagToArtwork(
+                        artwork.id,
+                        matches[0].id
+                    );
+
+                    await interaction.editReply({
+                        content: prefix + (result.added
+                            ? '作品にタグを追加しました！\n\n' +
+                              `🎨 作品：${artwork.title}\n` +
+                              `🏷️ 追加したタグ：${matches[0].name}`
+                            : `作品「${artwork.title}」には、既に` +
+                              `タグ「${matches[0].name}」が` +
+                              '付いています！'),
+                        components: [
+                            artworkDetailReturnRow(artwork)
+                        ]
+                    });
+                    return;
+                }
+
+                // 似たタグがある場合は確認してから登録する
+                const similarTags =
+                    await findSimilarTags(tagName);
+
+                if (similarTags.length > 0) {
+                    const token =
+                        randomUUID().replace(/-/g, '');
+
+                    pendingArtworkNewTags.set(token, {
+                        userId: userId,
+                        artworkId: artwork.id,
+                        tagName: tagName,
+                        expiresAt: Date.now() + 15 * 60 * 1000
+                    });
+
+                    await interaction.editReply({
+                        content: prefix +
+                            '似たタグが見つかりました！\n\n' +
+                            similarTags.slice(0, 5)
+                                .map(tag => `・${tag.name}`)
+                                .join('\n') +
+                            `\n\n「${tagName}」を新しいタグとして` +
+                            '登録して、作品に追加しますか？',
+                        components: [
+                            new ActionRowBuilder().addComponents(
+                                new ButtonBuilder()
+                                    .setCustomId(
+                                        `art_tagok_${token}`
+                                    )
+                                    .setLabel('🏷️ 登録する')
+                                    .setStyle(ButtonStyle.Success),
+                                new ButtonBuilder()
+                                    .setCustomId(
+                                        `art_tagcancel_${token}`
+                                    )
+                                    .setLabel('キャンセル')
+                                    .setStyle(
+                                        ButtonStyle.Secondary
+                                    )
+                            )
+                        ]
+                    });
+                    return;
+                }
+
+                const created = await createTag(tagName);
+                const tag = created.created
+                    ? created.tag
+                    : created.matches[0];
+                const result =
+                    await addTagToArtwork(artwork.id, tag.id);
+
+                await interaction.editReply({
+                    content: prefix + (result.added
+                        ? '新しいタグを登録して、作品に追加しました！\n\n' +
+                          `🎨 作品：${artwork.title}\n` +
+                          `🏷️ 追加したタグ：${tag.name}`
+                        : `作品「${artwork.title}」には、既にタグ` +
+                          `「${tag.name}」が付いています！`),
+                    components: [artworkDetailReturnRow(artwork)]
+                });
+                return;
+            }
+
+            await replyEphemeral(
+                'その操作はうまく受け付けられませんでした……。\n' +
+                'もう一度試してくださいね。'
+            );
+        } catch (error) {
+            console.error(
+                '作品詳細ボタンの処理でエラーが発生しました:',
+                error
+            );
+            if (error.rawError) {
+                console.error(
+                    JSON.stringify(error.rawError, null, 2)
+                );
+            }
+
+            try {
+                await replyEphemeral(
+                    '処理の途中で問題が起きました……。\n' +
+                    'もう一度試してくださいね。'
+                );
+            } catch (replyError) {
+                console.error(
+                    '作品詳細ボタンのエラー案内の送信にも' +
+                    '失敗しました:',
+                    replyError
+                );
+            }
+        }
+
+        return;
+    }
+
 
     // メニューのカテゴリボタン（直感的UI改善・第1段階）
     // 押した本人にだけ見える形で案内し、登録も押した本人のものとして開始する。

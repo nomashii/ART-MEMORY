@@ -104,3 +104,15 @@ Botを再起動して、いつも通り「志乃、メニューだして！」�
    Supabaseダッシュボードの Table Editor / Storage でも件数と画像を目視確認します。
 7. `data/` と `uploads/` は消さずに保管します。途中で失敗しても、原因を直して
    再実行すれば大丈夫です（upsertなので重複しません）。
+
+## トラブルシュート: permission denied（HTTP 403）が出たら
+
+移行スクリプトの `--apply` で
+`permission denied for table artworks`（HTTP 403）が出る場合は、
+プロジェクト作成時に「新しいテーブルへのAPIアクセスを自動的に許可する」を
+無効にしたため、service role にテーブル権限が付いていない状態です。
+
+対処は、SQL Editor で `supabase-setup.sql` をもう一度全部実行することです
+（何度実行しても既存データは消えません）。SQLの末尾にある
+`grant all on table ... to service_role;` などで権限が付きます。
+実行後に `--apply` を再実行してください（upsertなので重複しません）。

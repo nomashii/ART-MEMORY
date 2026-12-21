@@ -306,6 +306,177 @@ const normalizeName = (name) => {
         .toLowerCase();
 };
 
+// ===== 受信メッセージの認識（言い回しの揺れと誤爆防止） =====
+// 方針:
+// - 呼びかけは文頭の「しの／シノ／志乃／琴真志乃」＋区切り、
+//   またはbotへのメンションを必須にする。「みたらしの、…」の
+//   ような語中一致や、呼びかけのない通常会話には反応しない。
+// - 命令部分は、引用符の外側だけを正規化して判定する。
+//   「だして→出して」「見せてください→見せて」のような
+//   語尾・助詞・丁寧形・かな表記の揺れを吸収する。
+//   引用符内の名前（作品名・タグ名など）は一切書き換えない。
+
+// 呼びかけの直後に区切りなしで続いても命令とみなす語の先頭。
+// 「しのメニューだして」のような言い方を受け付けるためのもの。
+// 「しのは…」「しのの…」のような会話文はここに当てはまらない。
+const SHINO_COMMAND_STARTERS =
+    'メニュー|めにゅー|ヘルプ|へるぷ|作品|タグ|たぐ|キャラクター|' +
+    'きゃらくたー|キャラ|きゃら|元ネタ|げんねた|作者|さくしゃ|' +
+    'ランダム|らんだむ|バックアップ|ばっくあっぷ|アーカイブ|' +
+    'あーかいぶ|登録|とうろく|お気に入り|おきにいり|できること|' +
+    '何ができる|なにができる|使い方|おはよう|おやすみ|こんにちは|' +
+    'こんばんは|ありがとう|お疲れ|おつかれ|お菓子|目を|何歳|正体|' +
+    '覚えて|疲れた|寂しい|さみしい|絵が下手|好きなもの|昔の話';
+
+// 文頭の呼びかけを取り除いた命令部分を返す。呼びかけがなければ null。
+// botUserId を渡すと、そのbotへのメンションも呼びかけとして扱う
+// （他人のメンションでは反応しない）。
+const extractShinoCommand = (content, botUserId) => {
+    const text = String(content || '');
+
+    if (botUserId) {
+        const mentionPattern = new RegExp(
+            '^\\s*(?:(?:ねえ|ねぇ|あのね|あの|ちょっと|すみません|' +
+            'ごめんなさい|ごめん)[、,\\s　]*)?<@!?' +
+            String(botUserId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') +
+            '>(?:さん|ちゃん|様|先生)?' +
+            '(?:[、,，!！?？:：;；~〜…\\s　]+|$|' +
+            '(?=' + SHINO_COMMAND_STARTERS + '))'
+        );
+        const mentionMatch = text.match(mentionPattern);
+
+        if (mentionMatch) {
+            return text.slice(mentionMatch[0].length).trim();
+        }
+    }
+
+    const callPattern = new RegExp(
+        '^\\s*(?:(?:ねえ|ねぇ|あのね|あの|ちょっと|すみません|' +
+        'ごめんなさい|ごめん)[、,\\s　]*)?' +
+        '(?:琴真[\\s　]*志乃|志乃|シノ|しの)(?:ー|〜|~)*' +
+        '(?:(さん|ちゃん|様|先生)(?:[、,，!！?？:：;；~〜…\\s　]*|$)|' +
+        '[、,，!！?？:：;；~〜…\\s　]+|$|' +
+        '(?=' + SHINO_COMMAND_STARTERS + '))'
+    );
+    const match = text.match(callPattern);
+
+    if (!match) {
+        return null;
+    }
+
+    return text.slice(match[0].length).trim();
+};
+
+// 命令部分（引用符の外側）の表記揺れを、判定しやすい形にそろえる
+const normalizeCommandSegment = (segment) => {
+    // 全角の記号と、半角カナだけをそろえる。
+    // 作品名などに含まれる全角数字・全角英字は書き換えない。
+    let text = /[\uFF61-\uFF9F]/.test(segment)
+        ? segment.normalize('NFKC')
+        : segment
+            .replace(/！/g, '!')
+            .replace(/？/g, '?')
+            .replace(/，/g, ',')
+            .replace(/：/g, ':')
+            .replace(/；/g, ';')
+            .replace(/　/g, ' ');
+
+    // 「５番」のような全角数字の番号指定だけ半角にそろえる
+    text = text.replace(
+        /[０-９]+(?=\s*番)/g,
+        (digits) => digits.replace(/[０-９]/g, (digit) =>
+            String.fromCharCode(digit.charCodeAt(0) - 0xFEE0))
+    );
+
+    // かな表記・長音の揺れを、既存の判定語にそろえる
+    const kanaVariants = [
+        [/めにゅー|めにゅう|メニュ-/g, 'メニュー'],
+        [/へるぷ/g, 'ヘルプ'],
+        [/らんだむ/g, 'ランダム'],
+        [/ばっくあっぷ/g, 'バックアップ'],
+        [/あーかいぶ/g, 'アーカイブ'],
+        [/おきにいり/g, 'お気に入り'],
+        [/きゃらくたー/g, 'キャラクター'],
+        [/きゃら/g, 'キャラ'],
+        [/げんねた/g, '元ネタ'],
+        [/べつめい/g, '別名'],
+        [/さくひん/g, '作品'],
+        [/さくしゃ/g, '作者'],
+        [/いちらん/g, '一覧'],
+        [/しょうさい/g, '詳細'],
+        [/しょうかいぶん/g, '紹介文'],
+        [/せつめい/g, '説明'],
+        [/たぐ/g, 'タグ'],
+        [/なまえ/g, '名前'],
+        [/だして/g, '出して'],
+        [/みせて/g, '見せて'],
+        [/おしえて/g, '教えて'],
+        [/ひょうじして/g, '表示して'],
+        [/さがして/g, '探して'],
+        [/けして/g, '消して'],
+        [/つけて/g, '付けて'],
+        [/はずして/g, '外して'],
+        [/とりのぞいて/g, '取り除いて'],
+        [/へんこうして/g, '変更して'],
+        [/かえて/g, '変えて'],
+        [/とうろくして/g, '登録して'],
+        [/ついかして/g, '追加して'],
+        [/さくじょして/g, '削除して'],
+        [/かいじょして/g, '解除して'],
+        [/かんれんづけ/g, '関連付け'],
+        [/かんれん付け/g, '関連付け'],
+        [/ひらいて/g, '開いて'],
+        [/あけて/g, '開けて']
+    ];
+
+    for (const [pattern, replacement] of kanaVariants) {
+        text = text.replace(pattern, replacement);
+    }
+
+    // 丁寧形・依頼の語尾をそろえる
+    // 「見せてください／見せてちょうだい／見せてほしい／
+    //   見せてくれる？／見せてね」→「見せて」
+    text = text.replace(
+        /(て|で)(?:ください|下さい|ちょうだい|頂戴|ほしい|欲しい|くれる|くれない|もらえる|もらえない|お願いします|お願い|ね|よ)(?=[!！?？。．.\s]|$)/g,
+        '$1'
+    );
+
+    // 「メニューお願い／メニューください」のような言い方
+    text = text.replace(
+        /(?:お願いします|お願い|ください|下さい|ちょうだい|頂戴)(?=[!！?？。．.\s]|$)/g,
+        ''
+    );
+
+    return text;
+};
+
+// 引用符内の名前は書き換えず、外側だけを正規化する
+const normalizeCommandText = (text) =>
+    String(text || '')
+        .split(/([「『“"].*?[」』”"])/g)
+        .map((part) =>
+            /^[「『“"]/.test(part) ? part : normalizeCommandSegment(part)
+        )
+        .join('');
+
+// 一覧系の命令かどうか。
+// 「作品一覧を見せて」「作品一覧だして」「作品一覧！」は受け付けるが、
+// 「作品一覧がすごい」のような感想文では開かないよう、
+// キーワードの後ろは依頼表現か文末だけに限る。
+const isListRequest = (textWithoutQuotedNames, keywordPattern) =>
+    new RegExp(
+        '(?:' + keywordPattern + ')' +
+        '(?:を|は|が)?\\s*' +
+        '(?:見せて|教えて|出して|表示して|開いて|開けて|' +
+        'ほしい|欲しい|知りたい|見たい)?' +
+        '(?:[、,。\\s]*(?:ありがとう|お願いします|お願い))?' +
+        '[!！?？。．.\\s]*$'
+    ).test(textWithoutQuotedNames.trim());
+
+// 作品登録の開始の言い方（画像に添えた文章の判定でも使う）
+const REGISTRATION_START_PATTERN =
+    /^(?:新しい|この)?\s*(?:作品|画像|絵|イラスト)?\s*を?\s*(?:登録して|登録したい|登録を始めて|登録始めて|登録)[!！?？。．.\s]*$/;
+
 // 候補選択の番号入力を読み取る（全角数字「１」なども受け付ける）
 const parseSelectionNumber = (answer) => {
     const normalizedAnswer = answer.normalize('NFKC').trim();
@@ -3346,17 +3517,20 @@ const handleRegistrationImage = async (message, registration) => {
         // 確定しない。登録開始の言い方（「しの、登録して」など）を
         // 除いた残りがあれば、タイトル候補として入力フォームに
         // 事前入力し、フォーム送信時に確認・修正してもらう。
-        const accompanyingText = message.content.trim()
-            .replace(/^!register\s*/, '')
-            .replace(
-                /^(琴真\s*志乃|志乃|シノ|しの)(?:さん|ちゃん|様)?[、,\s　!！:：]*/,
-                ''
+        const accompanyingRaw =
+            extractShinoCommand(
+                message.content.trim().replace(/^!register\s*/, ''),
+                client.user && client.user.id
+            ) ?? message.content.trim().replace(/^!register\s*/, '');
+
+        // 登録開始の言い方だけならタイトル候補にしない。
+        // それ以外は、添えられた文章をそのまま候補にする。
+        const accompanyingText =
+            REGISTRATION_START_PATTERN.test(
+                normalizeCommandText(accompanyingRaw)
             )
-            .replace(
-                /^(この)?(作品|画像|絵|イラスト)?を?(登録して|登録お願いします|登録お願い|登録したい)(ください|ね)?[！!。．.\s]*$/,
-                ''
-            )
-            .trim();
+                ? ''
+                : accompanyingRaw.trim();
 
         registration.titleCandidate =
             accompanyingText && accompanyingText.length <= 100
@@ -5121,8 +5295,10 @@ return;
         if (
             activeRegistration.stage !== 'image' &&
             (answer || message.attachments.first()) &&
-            !/^(琴真\s*志乃|志乃|シノ|しの)(?:さん|ちゃん|様)?[、,\s　!！:：]/
-                .test(message.content) &&
+            extractShinoCommand(
+                message.content,
+                client.user && client.user.id
+            ) === null &&
             !message.content.startsWith('!')
         ) {
             try {
@@ -5161,15 +5337,21 @@ return;
     }
 
     // 志乃への呼びかけを認識
-    const shinoPattern = /^(琴真\s*志乃|志乃|シノ|しの)(?:さん|ちゃん|様)?[、,\s　!！:：]/;
+    // 文頭の呼びかけ（またはbotへのメンション）がある場合だけ
+    // 命令として扱う。呼びかけのない通常会話には反応しない。
+    const calledCommand = extractShinoCommand(
+        message.content,
+        client.user && client.user.id
+    );
+    const shinoMatch = calledCommand !== null;
     let commandText = message.content;
 
-    const shinoMatch = message.content.match(shinoPattern);
-
     if (shinoMatch) {
-        commandText = message.content.slice(shinoMatch[0].length).trim();
+        commandText = normalizeCommandText(calledCommand);
     } else if (!message.content.startsWith('!')) {
         commandText = '';
+    } else {
+        commandText = normalizeCommandText(message.content);
     }
 
     console.log('志乃が認識した命令:', commandText);
@@ -5184,7 +5366,7 @@ return;
     // メニュー・ヘルプ表示（直感的UI改善・第1段階）
     // 「」内の名前は判定から除くので、タグ名などが「ヘルプ」でも誤判定しない。
     if (
-        /^(メニュー|ヘルプ|へるぷ|できること|何ができる|なにができる|使い方)(を)?(見せて|教えて|表示して|出して|知りたい)?[！!。．.\s]*$/
+        /^(?:ちょっと\s*)?(メニュー|ヘルプ|できること|できる事|何ができる|なにができる|使い方)(?:を|は|が)?\s*(?:見せて|教えて|表示して|出して|開いて|開けて|知りたい|ほしい|欲しい|見たい)?(?:の)?[!！?？。．.\s]*$/
             .test(commandTextWithoutQuotedNames.trim())
     ) {
         await message.reply(createMenuMessage(
@@ -5199,7 +5381,7 @@ return;
     // 「しの、作品を登録して」「しの、登録して」＋画像で開始できる。
     // タグ・キャラクター・元ネタの登録とは言い方を厳密に分ける。
     if (
-        /^(この)?(作品|画像|絵|イラスト)?を?(登録して|登録お願いします|登録お願い|登録したい)(ください|ね)?[！!。．.\s]*$/
+        REGISTRATION_START_PATTERN
             .test(commandTextWithoutQuotedNames.trim())
     ) {
         const existing = registrations.get(userId);
@@ -7574,8 +7756,8 @@ if (
 
 // バックアップを今すぐ作る
 if (
-    commandText.includes('バックアップして') ||
-    commandText.includes('バックアップを作って')
+    /(?:^|[、,。\s])バックアップ(?:を)?(?:して|作って|作成して|取って)?[!！?？。．.\s]*$/
+        .test(commandTextWithoutQuotedNames.trim())
 ) {
     try {
         const made = await backupAllDataFiles();
@@ -7596,9 +7778,11 @@ if (
 
 // アーカイブ概要を表示
 if (
-    commandText.includes('アーカイブ情報') ||
-    commandText.includes('アーカイブの状況') ||
-    commandText.includes('全体の状況')
+    isListRequest(
+        commandTextWithoutQuotedNames,
+        'アーカイブ情報|アーカイブの状況|全体の状況|アーカイブ'
+    ) &&
+    /アーカイブ|全体の状況/.test(commandTextWithoutQuotedNames)
 ) {
     try {
         // 作品データを読み込む
@@ -7650,8 +7834,10 @@ if (
 
     // 作者一覧を表示
 if (
-    commandText.includes('作者一覧') ||
-    commandText.includes('登録作者一覧')
+    isListRequest(
+        commandTextWithoutQuotedNames,
+        '登録作者一覧|作者一覧|作者の一覧|作者リスト'
+    )
 ) {
     try {
         const data = await readJsonText(DATA_FILE);
@@ -7699,8 +7885,10 @@ if (
 
     // 作品一覧を表示
     if (
-    commandText.includes('作品一覧') ||
-    commandText.includes('登録作品一覧')
+    isListRequest(
+        commandTextWithoutQuotedNames,
+        '登録作品一覧|作品一覧|作品の一覧|作品リスト|登録した作品'
+    )
 ) {
         try {
             const data = await readJsonText(DATA_FILE);
@@ -7749,9 +7937,9 @@ if (
 
 // ランダムに作品を表示（操作ボタン付き）
 if (
-    commandText.includes('ランダム表示') ||
-    commandText.includes('ランダムで作品') ||
-    commandText.includes('適当に作品')
+    /(?:ランダム|適当)(?:に|で|な)?\s*(?:作品|絵|イラスト)?\s*(?:を)?\s*(?:表示して|見せて|出して|選んで|表示|見たい)?[!！?？。．.\s]*$/
+        .test(commandTextWithoutQuotedNames.trim()) &&
+    /ランダム|適当/.test(commandTextWithoutQuotedNames)
 ) {
     try {
         const payload = await buildRandomArtworkPayload(userId);
@@ -7844,7 +8032,6 @@ if (
 
             // 志乃への呼びかけや記号を取り除く
             const cleanedText = commandText
-                .replace(/^(?:琴真\s*志乃|志乃|シノ|しの)(?:さん|ちゃん|様)?[、,\s　!！:：]*/, '')
                 .replace(/[「」『』]/g, '')
                 .trim();
 
@@ -8050,11 +8237,12 @@ if (
     
 
 if (
-    commandText.includes('詳細') ||
+    !commandTextWithoutQuotedNames.includes('一覧') &&
+    (commandText.includes('詳細') ||
     commandText.includes('詳しく') ||
     commandText.includes('見せて') ||
     commandText.includes('見たい') ||
-    commandText.includes('教えて')
+    commandText.includes('教えて'))
 ) {
     try {
         // 保存データを読み込む

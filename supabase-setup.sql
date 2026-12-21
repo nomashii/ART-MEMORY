@@ -1,0 +1,139 @@
+-- ============================================================
+-- ART MEMORY Supabaseセットアップ用SQL（移行・第1段階）
+--
+-- 使い方: Supabaseダッシュボード → SQL Editor → New query に
+-- このファイルの中身を全部貼り付けて Run してください。
+-- 何度実行しても既存データは消えません（create ... if not exists）。
+--
+-- 設計方針:
+--   - 作品・元ネタ・キャラクター・タグ・お気に入り・コメントを
+--     それぞれテーブルにし、多対多は中間テーブルで持つ
+--   - IDは現在のJSONで使っているUUIDをそのまま使う
+--   - 作品番号は artworks.seq（登録順の連番）で安定させる
+--     （作品を削除しても他の作品の番号は詰まらない）
+--   - 作者は当面、文字列のまま持つ
+--   - 全テーブルでRLSを有効化し、ポリシーは作らない。
+--     つまり anon / authenticated からは一切読めず、
+--     Botが持つ service role キーだけが触れる
+--   - 画像は非公開バケット artwork-images に保存する
+-- ============================================================
+
+-- 作品
+create table if not exists public.artworks (
+    id uuid primary key,
+    seq bigint generated always as identity,
+    title text not null,
+    author text not null,
+    registered_by text,
+    registered_by_id text,
+    description text,
+    image_path text,
+    created_at timestamptz not null default now()
+);
+
+-- 元ネタ
+create table if not exists public.related_works (
+    id uuid primary key,
+    name text not null,
+    aliases text[] not null default '{}',
+    created_at timestamptz not null default now()
+);
+
+-- キャラクター
+create table if not exists public.characters (
+    id uuid primary key,
+    name text not null,
+    aliases text[] not null default '{}',
+    created_at timestamptz not null default now()
+);
+
+-- タグ
+create table if not exists public.tags (
+    id uuid primary key,
+    name text not null,
+    created_at timestamptz not null default now()
+);
+
+-- 多対多の中間テーブル
+create table if not exists public.artwork_related_works (
+    artwork_id uuid not null
+        references public.artworks(id) on delete cascade,
+    related_work_id uuid not null
+        references public.related_works(id) on delete cascade,
+    primary key (artwork_id, related_work_id)
+);
+
+create table if not exists public.artwork_characters (
+    artwork_id uuid not null
+        references public.artworks(id) on delete cascade,
+    character_id uuid not null
+        references public.characters(id) on delete cascade,
+    primary key (artwork_id, character_id)
+);
+
+create table if not exists public.artwork_tags (
+    artwork_id uuid not null
+        references public.artworks(id) on delete cascade,
+    tag_id uuid not null
+        references public.tags(id) on delete cascade,
+    primary key (artwork_id, tag_id)
+);
+
+create table if not exists public.character_related_works (
+    character_id uuid not null
+        references public.characters(id) on delete cascade,
+    related_work_id uuid not null
+        references public.related_works(id) on delete cascade,
+    primary key (character_id, related_work_id)
+);
+
+-- お気に入り（DiscordユーザーID＋作品ID）
+create table if not exists public.favorites (
+    user_id text not null,
+    artwork_id uuid not null
+        references public.artworks(id) on delete cascade,
+    created_at timestamptz not null default now(),
+    primary key (user_id, artwork_id)
+);
+
+-- コメント
+create table if not exists public.comments (
+    id uuid primary key,
+    artwork_id uuid not null
+        references public.artworks(id) on delete cascade,
+    user_id text not null,
+    user_name text,
+    body text not null,
+    created_at timestamptz not null default now()
+);
+
+-- 絞り込み・並び替え用の索引
+create index if not exists artworks_seq_idx
+    on public.artworks (seq);
+create index if not exists artwork_tags_tag_idx
+    on public.artwork_tags (tag_id);
+create index if not exists artwork_characters_character_idx
+    on public.artwork_characters (character_id);
+create index if not exists artwork_related_works_related_idx
+    on public.artwork_related_works (related_work_id);
+create index if not exists character_related_works_related_idx
+    on public.character_related_works (related_work_id);
+create index if not exists comments_artwork_idx
+    on public.comments (artwork_id, created_at);
+
+-- RLSを有効化する（ポリシーは作らない＝service role以外は触れない）
+alter table public.artworks enable row level security;
+alter table public.related_works enable row level security;
+alter table public.characters enable row level security;
+alter table public.tags enable row level security;
+alter table public.artwork_related_works enable row level security;
+alter table public.artwork_characters enable row level security;
+alter table public.artwork_tags enable row level security;
+alter table public.character_related_works enable row level security;
+alter table public.favorites enable row level security;
+alter table public.comments enable row level security;
+
+-- 画像用の非公開バケット（ポリシーは作らない＝service role以外は触れない）
+insert into storage.buckets (id, name, public)
+values ('artwork-images', 'artwork-images', false)
+on conflict (id) do nothing;

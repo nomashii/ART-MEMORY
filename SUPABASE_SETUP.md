@@ -45,6 +45,9 @@ SUPABASE_SERVICE_ROLE_KEY=ここにservice_roleキー
 DATA_BACKEND=json
 ```
 
+- `SUPABASE_URL` は `https://〇〇.supabase.co` の形です。末尾に `/rest/v1` が
+  付いた Data API のURLではありません（移行スクリプトは `/rest/v1` 付きでも
+  自動で取り除いて使います）。
 - `DATA_BACKEND=json` の間は今まで通りJSON保存で動きます。Supabaseへ切り替えるのは後の段階です。
 - キーを貼るのはこの `.env` だけです。チャットには貼らないでください。
 
@@ -101,3 +104,43 @@ Botを再起動して、いつも通り「志乃、メニューだして！」�
    Supabaseダッシュボードの Table Editor / Storage でも件数と画像を目視確認します。
 7. `data/` と `uploads/` は消さずに保管します。途中で失敗しても、原因を直して
    再実行すれば大丈夫です（upsertなので重複しません）。
+
+## トラブルシュート: permission denied（HTTP 403）が出たら
+
+移行スクリプトの `--apply` で
+`permission denied for table artworks`（HTTP 403）が出る場合は、
+プロジェクト作成時に「新しいテーブルへのAPIアクセスを自動的に許可する」を
+無効にしたため、service role にテーブル権限が付いていない状態です。
+
+対処は、SQL Editor で `supabase-setup.sql` をもう一度全部実行することです
+（何度実行しても既存データは消えません）。SQLの末尾にある
+`grant all on table ... to service_role;` などで権限が付きます。
+実行後に `--apply` を再実行してください（upsertなので重複しません）。
+
+## 第3段階: 読み取りをSupabaseに切り替える
+
+移行スクリプトの `--apply` で投入が終わったら、Botの読み取りだけを
+Supabaseに切り替えて確認できます。
+
+1. `.env` の `DATA_BACKEND=json` を `DATA_BACKEND=supabase` に変える
+   （`SUPABASE_URL` は `https://〇〇.supabase.co` の形。
+   末尾に `/rest/v1` が付いていても自動で取り除かれます）
+2. Botを再起動する。ターミナルに
+   「データ読み取り: Supabase（第3段階。書き込みはJSONのままです）」
+   と出れば切り替わっています
+3. Discordで「志乃、メニューだして！」「しの、作品一覧だして」、
+   作品詳細・ランダム表示などが従来通りか確認する
+
+注意:
+
+- 第3段階では書き込み（登録・編集・お気に入り・コメント等）は
+  まだJSONにだけ保存されます。書き込みが起きた後は、そのセッションの
+  読み取りは自動でJSONに戻ります（ターミナルに案内が出ます）。
+- Botを再起動して再びSupabase読み取りにする前に、
+  `node scripts/migrate-to-supabase.js --apply` を再実行して、
+  JSONの最新内容をSupabaseへ反映してください。
+- Supabaseに接続できないとき（プロジェクトの一時停止など）は、
+  警告を出してJSON方式で読み取ります。データは壊れません。
+  Supabaseダッシュボードで Resume してからBotを再起動してください。
+- JSON方式に戻すときは `.env` を `DATA_BACKEND=json` に戻して
+  Botを再起動するだけです。

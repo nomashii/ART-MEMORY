@@ -4,7 +4,9 @@ const {
     Client,
     GatewayIntentBits,
     ActionRowBuilder,
-    StringSelectMenuBuilder
+    StringSelectMenuBuilder,
+    ButtonBuilder,
+    ButtonStyle
 } = require('discord.js');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -2111,6 +2113,133 @@ const createAuthorMenu = (userId, authors) => {
     return new ActionRowBuilder().addComponents(menu);
 };
 
+// メニューのカテゴリボタン（直感的UI改善・第1段階）
+// 言い方を覚えなくても、ボタンからできることと例文を確認できる入口。
+const createMenuButtons = () => {
+    const button = (customId, label, style) =>
+        new ButtonBuilder()
+            .setCustomId(customId)
+            .setLabel(label)
+            .setStyle(style);
+
+    return [
+        new ActionRowBuilder().addComponents(
+            button('menu_register', '🎨 作品を登録', ButtonStyle.Primary),
+            button('menu_browse', '🔍 作品を見る・探す', ButtonStyle.Secondary),
+            button('menu_tags', '🏷️ タグ', ButtonStyle.Secondary)
+        ),
+        new ActionRowBuilder().addComponents(
+            button(
+                'menu_characters',
+                '👤 キャラクター・元ネタ',
+                ButtonStyle.Secondary
+            ),
+            button('menu_others', '📚 その他', ButtonStyle.Secondary)
+        )
+    ];
+};
+
+// メニューボタン付きのメッセージを作る
+const createMenuMessage = (content) => ({
+    content: content,
+    components: createMenuButtons()
+});
+
+// カテゴリごとの案内文（例文は実際に使える言い方）
+const MENU_CATEGORY_HELP = {
+    browse:
+        '🔍 **作品を見る・探す**\n\n' +
+        'こんなふうに話しかけてくださいね！\n\n' +
+        '・「しの、作品一覧を見せて」\n' +
+        '・「しの、1番の作品の詳細を見せて」\n' +
+        '・「しの、作品『○○』を見せて」\n' +
+        '・「しの、ランダム表示して」\n' +
+        '・「しの、○○さんの作品を見せて」\n' +
+        '・「しの、作品『○○』のタイトルを変更して」\n' +
+        '・「しの、作品『○○』の作者を変更して」\n' +
+        '・「しの、作品『○○』に紹介文を追加して」\n\n' +
+        '作品を新しく登録したいときは、下の「🎨 作品を登録」' +
+        'ボタンを押してくださいね！',
+    tags:
+        '🏷️ **タグ**\n\n' +
+        '作品に自由な分類を付けられます。例えば「水彩」「集合絵」' +
+        '「誕生日」「落書き」などです。\n\n' +
+        '・「しの、タグ『水彩』を登録して」\n' +
+        '・「しの、タグ一覧を見せて」\n' +
+        '・「しの、タグ『水彩』を検索して」\n' +
+        '・「しの、作品『○○』にタグ『△△』を追加して」\n' +
+        '・「しの、作品『○○』からタグ『△△』を外して」\n' +
+        '・「しの、タグ『水彩』の作品を見せて」\n' +
+        '・「しの、タグ別作品一覧を見せて」\n' +
+        '・「しの、タグ『水彩』の名前を『水彩画』に変更して」\n' +
+        '・「しの、タグ『水彩』を削除して」',
+    characters:
+        '👤 **キャラクター・元ネタ**\n\n' +
+        '【キャラクター】\n' +
+        '・「しの、キャラクター『○○』を登録して」' +
+        '（元ネタを聞きますね）\n' +
+        '・「しの、キャラクター一覧を見せて」\n' +
+        '・「しの、キャラクター『○○』の詳細を見せて」\n' +
+        '・「しの、キャラクター『○○』を検索して」\n' +
+        '・「しの、キャラクター『○○』の関連作品を見せて」\n' +
+        '・「しの、作品『○○』にキャラクター『△△』を追加して」\n' +
+        '・「しの、作品『○○』からキャラクター『△△』を解除して」\n' +
+        '・「しの、キャラクター『○○』に別名『△△』を追加して」\n' +
+        '・「しの、キャラクター『○○』の名前を『△△』に変更して」\n' +
+        '・「しの、キャラクター『○○』を削除して」\n\n' +
+        '【元ネタ】\n' +
+        '・「しの、元ネタ『○○』を登録して」\n' +
+        '・「しの、元ネタ一覧を見せて」\n' +
+        '・「しの、『○○』のキャラクター一覧を見せて」\n' +
+        '・「しの、元ネタ別キャラクター一覧を見せて」\n' +
+        '・「しの、作品『○○』に元ネタ『△△』を関連付けて」\n' +
+        '・「しの、元ネタ『○○』を『△△』に名前変更して」\n' +
+        '・「しの、元ネタ『○○』を削除して」',
+    others:
+        '📚 **その他**\n\n' +
+        '・「しの、アーカイブ情報を見せて」' +
+        '（作品数などの概要です）\n' +
+        '・「しの、作者一覧を見せて」\n' +
+        '・「しの、メニュー」' +
+        '（このメニューをもう一度出します）\n\n' +
+        '【英語コマンド】\n' +
+        '・`!register` … 作品登録を開始' +
+        '（「🎨 作品を登録」ボタンでも同じです）\n' +
+        '・`!cancel` … 作品登録をキャンセル\n' +
+        '・`!favorite 2` … 2番の作品をお気に入りに追加\n' +
+        '・`!favorites` … お気に入り一覧\n' +
+        '・`!unfavorite 2` … お気に入りから外す\n' +
+        '・`!comment 2 この色使い好き！` … 作品にコメント'
+};
+
+// 候補選択・確認・入力の待機中かどうか
+// 待機中の返信を邪魔しないよう、聞き取れなかった場合の案内は出さない。
+const hasPendingInteraction = (userId) => {
+    const pendingMaps = [
+        registrations,
+        titleEdits,
+        descriptionEdits,
+        authorEdits,
+        characterRegistrations,
+        characterDetailSelections,
+        characterArtworkSelections,
+        characterRenameSelections,
+        characterAliasAddSelections,
+        characterAliasRemoveSelections,
+        characterDeleteSelections,
+        characterDeleteConfirmations,
+        artworkCharacterAddSelections,
+        artworkCharacterRemoveSelections,
+        tagRegistrationConfirmations,
+        artworkTagSelections,
+        artworkTagConfirmations,
+        tagRenameConfirmations,
+        tagDeleteConfirmations
+    ];
+
+    return pendingMaps.some(map => map.has(userId));
+};
+
 // Discord接続
 const client = new Client({
     intents: [
@@ -3071,6 +3200,20 @@ return;
         /[「『“"].*?[」』”"]/g,
         ''
     );
+
+    // メニュー・ヘルプ表示（直感的UI改善・第1段階）
+    // 「」内の名前は判定から除くので、タグ名などが「ヘルプ」でも誤判定しない。
+    if (
+        /^(メニュー|ヘルプ|へるぷ|できること|何ができる|なにができる|使い方)(を)?(見せて|教えて|表示して|出して|知りたい)?[！!。．.\s]*$/
+            .test(commandTextWithoutQuotedNames.trim())
+    ) {
+        await message.reply(createMenuMessage(
+            'はい！ART MEMORYのメニューです🎨\n' +
+            '知りたいカテゴリのボタンを押してくださいね。' +
+            '言い方を全部覚えなくても大丈夫ですよ！'
+        ));
+        return;
+    }
 
 
 // 作品名を取得する共通処理
@@ -5999,6 +6142,27 @@ const descriptionDisplay = artwork.description
 
 
 
+    // 志乃に呼びかけたのに、どの命令にも当てはまらなかった場合
+    // 無反応にせず、メニューボタン付きで案内する。
+    // 候補選択・確認・入力の待機中は、そちらの返信を優先して出さない。
+    if (shinoMatch && !hasPendingInteraction(userId)) {
+        if (/ありがとう|おはよう|こんにちは|こんばんは|お疲れ|おつかれ/
+            .test(commandText)) {
+            await message.reply(createMenuMessage(
+                'こちらこそ、いつもありがとうございます🎨\n' +
+                '何かお手伝いできることがあれば、' +
+                '下のボタンから選んでくださいね！'
+            ));
+            return;
+        }
+
+        await message.reply(createMenuMessage(
+            'ごめんなさい、うまく聞き取れませんでした……。\n' +
+            'よかったら、下のボタンから選んでくださいね！'
+        ));
+        return;
+    }
+
     // 登録開始
     if (message.content === '!register') {
         registrations.set(userId, { stage: 'image' });
@@ -6627,6 +6791,43 @@ const saveArtwork = async (registration, author, user) => {
 
 // 作者選択メニューの処理
 client.on('interactionCreate', async (interaction) => {
+
+    // メニューのカテゴリボタン（直感的UI改善・第1段階）
+    // 押した本人にだけ見える形で案内し、登録も押した本人のものとして開始する。
+    // そのため、他の人が出したメニューのボタンを押しても使える。
+    if (
+        interaction.isButton() &&
+        interaction.customId.startsWith('menu_')
+    ) {
+        const category = interaction.customId.slice('menu_'.length);
+
+        // 作品登録は既存の登録フロー（!register相当）をそのまま開始する
+        if (category === 'register') {
+            registrations.set(interaction.user.id, { stage: 'image' });
+
+            await interaction.reply({
+                content:
+                    '作品登録を開始します！\n' +
+                    'まず、登録したい画像を添付して送ってください！\n' +
+                    '（やめる場合は `!cancel` と送ってくださいね）',
+                ephemeral: true
+            });
+            return;
+        }
+
+        const helpText = MENU_CATEGORY_HELP[category];
+
+        if (helpText) {
+            await interaction.reply({
+                content: helpText,
+                components: createMenuButtons(),
+                ephemeral: true
+            });
+            return;
+        }
+
+        return;
+    }
 
     // セレクトメニュー以外は無視
     if (!interaction.isStringSelectMenu()) return;

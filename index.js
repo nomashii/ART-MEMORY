@@ -37,6 +37,8 @@ const artworkCharacterRemoveSelections = new Map();
 const tagRegistrationConfirmations = new Map();
 const artworkTagSelections = new Map();
 const artworkTagConfirmations = new Map();
+const tagRenameConfirmations = new Map();
+const tagDeleteConfirmations = new Map();
 
 // 名前の表記揺れを整える
 const normalizeName = (name) => {
@@ -340,6 +342,157 @@ const getArtworksByTagIds = async (tagIds) => {
         tagIds.every(tagId =>
             (artwork.tagIds || []).includes(tagId)
         )
+    );
+};
+
+// タグの名前を変更する
+// IDは変わらないため、作品側の tagIds の関連付けはそのまま維持される
+const renameTag = async (tagId, newName) => {
+    const tags = await loadTags();
+    const tag = tags.find(item => item.id === tagId);
+
+    if (!tag) {
+        throw new Error('タグが見つかりません。');
+    }
+
+    const cleanedName = newName
+        .normalize('NFKC')
+        .trim()
+        .replace(/\s+/g, ' ');
+
+    if (!cleanedName) {
+        throw new Error('タグ名が空です。');
+    }
+
+    if (normalizeName(tag.name) === normalizeName(cleanedName)) {
+        return { renamed: false, reason: 'same', tag: tag };
+    }
+
+    const duplicate = tags.find(item =>
+        item.id !== tagId &&
+        normalizeName(item.name) === normalizeName(cleanedName)
+    );
+
+    if (duplicate) {
+        return {
+            renamed: false,
+            reason: 'duplicate',
+            tag: tag,
+            duplicate: duplicate
+        };
+    }
+
+    const oldName = tag.name;
+    tag.name = cleanedName;
+
+    await saveTags(tags);
+
+    const artworks = await getArtworksByTagIds([tagId]);
+
+    return {
+        renamed: true,
+        tag: tag,
+        oldName: oldName,
+        usageCount: artworks.length
+    };
+};
+
+// タグを削除する
+// 作品側の tagIds からもIDを取り除き、孤立したIDを残さない。
+// タグは分類ラベルで作品自体は消えないため、
+// 使用中でも確認の上で削除できる形にする。
+const deleteTag = async (tagId) => {
+    const tags = await loadTags();
+    const tag = tags.find(item => item.id === tagId);
+
+    if (!tag) {
+        throw new Error('タグが見つかりません。');
+    }
+
+    const artworks = await loadArtworks();
+    let removedCount = 0;
+
+    for (const artwork of artworks) {
+        if ((artwork.tagIds || []).includes(tagId)) {
+            artwork.tagIds = artwork.tagIds.filter(
+                id => id !== tagId
+            );
+            removedCount++;
+        }
+    }
+
+    if (removedCount > 0) {
+        await fs.writeFile(
+            DATA_FILE,
+            JSON.stringify(artworks, null, 2),
+            'utf8'
+        );
+    }
+
+    await saveTags(tags.filter(item => item.id !== tagId));
+
+    return { deleted: true, tag: tag, removedCount: removedCount };
+};
+
+// タグ名変更を実行し、結果の表示文を作る
+const executeTagRename = async (tag, newName) => {
+    const result = await renameTag(tag.id, newName);
+
+    if (!result.renamed && result.reason === 'same') {
+        return `「${tag.name}」は既にその名前です！`;
+    }
+
+    if (!result.renamed && result.reason === 'duplicate') {
+        return (
+            `「${newName}」というタグは既に登録されています！\n` +
+            '同じ名前のタグが2つできないよう、変更を中止しました。'
+        );
+    }
+
+    return (
+        'タグの名前を変更しました！\n\n' +
+        `変更前：${result.oldName}\n` +
+        `変更後：${result.tag.name}\n\n` +
+        `このタグが付いた作品（${result.usageCount}件）との` +
+        '関連付けは、そのまま維持されていますよ。'
+    );
+};
+
+// タグ削除の確認待ちをセットし、確認文を返す
+const requestTagDeleteConfirmation = async (userId, tag) => {
+    const artworks = await getArtworksByTagIds([tag.id]);
+
+    tagDeleteConfirmations.set(userId, {
+        id: tag.id,
+        name: tag.name
+    });
+
+    return (
+        'このタグを削除しますか？\n' +
+        '削除すると元に戻せません！\n\n' +
+        `🏷️ 名前：${tag.name}\n` +
+        `使用中の作品数：${artworks.length}件\n\n` +
+        (artworks.length > 0
+            ? '削除すると、それらの作品からもこのタグが外れます。' +
+              '作品自体は消えませんよ。\n\n'
+            : '') +
+        '削除する場合は「削除する」と送ってくださいね。\n' +
+        '（やめる場合は「キャンセル」と送ってください）'
+    );
+};
+
+// タグ削除を実行し、結果の表示文を作る
+const executeTagDelete = async (tag) => {
+    const result = await deleteTag(tag.id);
+
+    return (
+        'タグを削除しました！\n\n' +
+        `🏷️ 削除した名前：${result.tag.name}\n` +
+        `🆔 登録ID：${result.tag.id}` +
+        (result.removedCount > 0
+            ? `\n\n${result.removedCount}件の作品からも` +
+              'このタグを外しました。'
+            : '')
     );
 };
 
@@ -2522,6 +2675,95 @@ return;
         return;
     }
 
+    // タグ名変更の確認待ち（似たタグがある場合）
+    const tagRenameConfirmation =
+        tagRenameConfirmations.get(userId);
+
+    if (tagRenameConfirmation) {
+        const answer = message.content.trim();
+
+        if (
+            answer === 'キャンセル' ||
+            answer === 'やめる' ||
+            answer === 'いいえ'
+        ) {
+            tagRenameConfirmations.delete(userId);
+            await message.reply(
+                '分かりました！タグの名前変更をキャンセルしますね。'
+            );
+            return;
+        }
+
+        if (answer === '変更する' || answer === 'はい') {
+            tagRenameConfirmations.delete(userId);
+
+            try {
+                await message.reply(
+                    await executeTagRename(
+                        tagRenameConfirmation,
+                        tagRenameConfirmation.newName
+                    )
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply(
+                    'タグの名前変更に失敗しました……。'
+                );
+            }
+
+            return;
+        }
+
+        await message.reply(
+            `「${tagRenameConfirmation.name}」の名前変更確認中です。\n` +
+            '変更する場合は「変更する」、やめる場合は「キャンセル」と送ってくださいね！'
+        );
+        return;
+    }
+
+    // タグ削除の確認待ち
+    const tagDeleteConfirmation =
+        tagDeleteConfirmations.get(userId);
+
+    if (tagDeleteConfirmation) {
+        const answer = message.content.trim();
+
+        if (
+            answer === 'キャンセル' ||
+            answer === 'やめる' ||
+            answer === 'いいえ'
+        ) {
+            tagDeleteConfirmations.delete(userId);
+            await message.reply(
+                '分かりました！削除をキャンセルしますね。'
+            );
+            return;
+        }
+
+        if (answer === '削除する' || answer === 'はい') {
+            tagDeleteConfirmations.delete(userId);
+
+            try {
+                await message.reply(
+                    await executeTagDelete(tagDeleteConfirmation)
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply(
+                    'タグの削除に失敗しました……。'
+                );
+            }
+
+            return;
+        }
+
+        await message.reply(
+            `「${tagDeleteConfirmation.name}」の削除確認中です。\n` +
+            '削除する場合は「削除する」、やめる場合は「キャンセル」と送ってくださいね！'
+        );
+        return;
+    }
+
     // タグ登録の確認待ち（似たタグがある場合）
     const tagRegistrationConfirmation =
         tagRegistrationConfirmations.get(userId);
@@ -2843,6 +3085,162 @@ const extractArtworkKeyword = (text) => {
 
     return null;
 };
+
+// タグの名前変更
+// キーワード判定は「」の外側だけで行う。
+if (
+    commandTextWithoutQuotedNames.includes('タグ') &&
+    ((commandTextWithoutQuotedNames.includes('名前') &&
+        (commandTextWithoutQuotedNames.includes('変更') ||
+            commandTextWithoutQuotedNames.includes('変えて'))) ||
+        commandTextWithoutQuotedNames.includes('改名'))
+) {
+    try {
+        const nameMatches = [
+            ...commandText.matchAll(/[「『“"](.+?)[」』”"]/g)
+        ];
+
+        if (nameMatches.length < 2) {
+            await message.reply(
+                '変更前のタグ名と変更後の名前を、それぞれ「」で囲んで' +
+                '教えてくださいね！\n' +
+                '例：「しの、タグ『水彩』の名前を『水彩画』に変更して」'
+            );
+            return;
+        }
+
+        const oldName = nameMatches[0][1].trim();
+        const newName = nameMatches[1][1].trim();
+
+        if (!newName || newName.length > 50) {
+            await message.reply(
+                'タグ名は1文字以上、50文字以内でお願いしますね。'
+            );
+            return;
+        }
+
+        const matches = await findTags(oldName);
+
+        if (matches.length === 0) {
+            const similarTags = await findSimilarTags(oldName);
+            const candidates = similarTags
+                .map(tag => `・${tag.name}`)
+                .join('\n');
+
+            await message.reply(
+                `「${oldName}」というタグは見つかりませんでした……。` +
+                (similarTags.length > 0
+                    ? `\n\n似たタグが見つかりました！\n\n${candidates}`
+                    : '\n「しの、タグ一覧を見せて」で登録済みのタグを' +
+                      '確認できますよ。')
+            );
+            return;
+        }
+
+        const tag = matches[0];
+
+        if (normalizeName(tag.name) === normalizeName(newName)) {
+            await message.reply(`「${tag.name}」は既にその名前です！`);
+            return;
+        }
+
+        const duplicates = (await findTags(newName))
+            .filter(item => item.id !== tag.id);
+
+        if (duplicates.length > 0) {
+            await message.reply(
+                `「${newName}」というタグは既に登録されています！\n` +
+                '同じ名前のタグが2つできないよう、変更を中止しました。'
+            );
+            return;
+        }
+
+        const similarTags = (await findSimilarTags(newName))
+            .filter(item => item.id !== tag.id);
+
+        if (similarTags.length > 0) {
+            const candidates = similarTags
+                .map(item => `・${item.name}`)
+                .join('\n');
+
+            tagRenameConfirmations.set(userId, {
+                id: tag.id,
+                name: tag.name,
+                newName: newName
+            });
+
+            await message.reply(
+                `似たタグが見つかりました！\n\n${candidates}\n\n` +
+                `「${tag.name}」の名前を「${newName}」に変更しますか？\n` +
+                '変更する場合は「変更する」、やめる場合は「キャンセル」と送ってくださいね！'
+            );
+            return;
+        }
+
+        await message.reply(await executeTagRename(tag, newName));
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('タグの名前変更に失敗しました……。');
+    }
+
+    return;
+}
+
+// タグを削除
+// 「作品からタグを外して」と混ざらないよう、作品の指定がない場合のみ。
+// キーワード判定は「」の外側だけで行う。
+if (
+    commandTextWithoutQuotedNames.includes('タグ') &&
+    !commandTextWithoutQuotedNames.includes('作品') &&
+    (
+        commandTextWithoutQuotedNames.includes('削除') ||
+        commandTextWithoutQuotedNames.includes('消して')
+    )
+) {
+    try {
+        const nameMatch = commandText.match(
+            /[「『“"](.+?)[」』”"]/
+        );
+
+        if (!nameMatch) {
+            await message.reply(
+                '削除するタグ名を「」で囲んで教えてくださいね！\n' +
+                '例：「しの、タグ『水彩』を削除して」'
+            );
+            return;
+        }
+
+        const name = nameMatch[1].trim();
+        const matches = await findTags(name);
+
+        if (matches.length === 0) {
+            const similarTags = await findSimilarTags(name);
+            const candidates = similarTags
+                .map(tag => `・${tag.name}`)
+                .join('\n');
+
+            await message.reply(
+                `「${name}」というタグは見つかりませんでした……。` +
+                (similarTags.length > 0
+                    ? `\n\n似たタグが見つかりました！\n\n${candidates}`
+                    : '\n「しの、タグ一覧を見せて」で登録済みのタグを' +
+                      '確認できますよ。')
+            );
+            return;
+        }
+
+        await message.reply(
+            await requestTagDeleteConfirmation(userId, matches[0])
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('タグの削除に失敗しました……。');
+    }
+
+    return;
+}
 
 // 作品へのタグ追加・解除
 // 「タグ『○○』を追加して」はタグ登録の判定にも当てはまるため、

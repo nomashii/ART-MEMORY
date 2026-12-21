@@ -6264,8 +6264,11 @@ if (
 }
 
 // 元ネタを登録
+// 別名追加（「元ネタ『○○』に別名『△△』を追加して」）を
+// 登録と誤判定しないよう、「別名」を含む場合は扱わない
 if (
     commandText.includes('元ネタ') &&
+    !commandText.includes('別名') &&
     (
         commandText.includes('登録して') ||
         commandText.includes('登録して！') ||
@@ -8322,8 +8325,676 @@ const saveArtwork = async (registration, author, user) => {
     };
 };
 
+// ===== 管理メニュー（直感的UI改善・第5段階） =====
+// 「しの、メニュー」のタグ／キャラクター・元ネタから、
+// 対象をプルダウンで選んで操作ボタンで管理できる入口。
+// パネルは開いた本人にだけ見える形（ephemeral）で表示する。
+// 名前変更・別名・削除・新規登録は、対応する言い方を送った場合と
+// 同じ処理（handleMessage）を通すため、似た候補の確認・同名候補
+// 選択・削除確認（第3段階のボタン化）がそのまま働く。
+// 既存の言い方も従来通り使える。
+
+const mgmtButton = (customId, label, style) =>
+    new ButtonBuilder()
+        .setCustomId(customId)
+        .setLabel(label)
+        .setStyle(style || ButtonStyle.Secondary);
+
+const mgmtSelectRow = (customId, placeholder, options) =>
+    new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+            .setCustomId(customId)
+            .setPlaceholder(placeholder)
+            .addOptions(options.slice(0, 25))
+    );
+
+// タグ管理パネル
+const mgmtTagPanel = async () => {
+    const tags = await getTagList();
+    const artworks = await loadArtworks();
+    const usage = (tagId) => artworks.filter(artwork =>
+        (artwork.tagIds || []).includes(tagId)).length;
+
+    const rows = [];
+
+    if (tags.length > 0) {
+        rows.push(mgmtSelectRow(
+            'mgmt_select_tag',
+            '管理するタグを選んでください',
+            tags.map(tag => ({
+                label: truncateOption(tag.name),
+                description: `使用作品：${usage(tag.id)}件`,
+                value: tag.id
+            }))
+        ));
+    }
+
+    rows.push(new ActionRowBuilder().addComponents(
+        mgmtButton('mgmt_new_tag', '➕ 新しいタグを登録',
+            ButtonStyle.Primary),
+        mgmtButton('mgmt_cmd_taglist', '🏷️ タグ一覧'),
+        mgmtButton('mgmt_cmd_taggroup', '🗂️ タグ別作品一覧')
+    ));
+    rows.push(...createMenuButtons());
+
+    return {
+        content:
+            '🏷️ **タグ管理**\n\n' +
+            (tags.length > 0
+                ? 'プルダウンからタグを選ぶと、作品一覧・名前変更・' +
+                  '削除のボタンが出ますよ！' +
+                  (tags.length > 25
+                      ? '\n※プルダウンには先頭25件まで表示しています。' +
+                        'それ以外は言い方で操作できます。'
+                      : '')
+                : 'まだタグが登録されていません。\n' +
+                  '「➕ 新しいタグを登録」からどうぞ！'),
+        components: rows
+    };
+};
+
+// キャラクター・元ネタ管理パネル
+const mgmtCharacterPanel = async () => {
+    const characters = await getCharacterList();
+    const relatedWorks = await getRelatedWorkList();
+    const relatedName = (id) => {
+        const work = relatedWorks.find(item => item.id === id);
+        return work ? work.name : '未設定';
+    };
+
+    const rows = [];
+
+    if (characters.length > 0) {
+        rows.push(mgmtSelectRow(
+            'mgmt_select_char',
+            '管理するキャラクターを選んでください',
+            characters.map(character => ({
+                label: truncateOption(character.name),
+                description: truncateOption(
+                    '元ネタ：' + ((character.relatedWorkIds || [])
+                        .map(relatedName).join('、') || '未設定')
+                ),
+                value: character.id
+            }))
+        ));
+    }
+
+    if (relatedWorks.length > 0) {
+        rows.push(mgmtSelectRow(
+            'mgmt_select_rel',
+            '管理する元ネタを選んでください',
+            relatedWorks.map(work => ({
+                label: truncateOption(work.name),
+                description: truncateOption(
+                    '別名：' + ((work.aliases || []).join('、') ||
+                        'なし')
+                ),
+                value: work.id
+            }))
+        ));
+    }
+
+    rows.push(new ActionRowBuilder().addComponents(
+        mgmtButton('mgmt_new_char', '➕ 新しいキャラクター',
+            ButtonStyle.Primary),
+        mgmtButton('mgmt_new_rel', '➕ 新しい元ネタ',
+            ButtonStyle.Primary)
+    ));
+    rows.push(new ActionRowBuilder().addComponents(
+        mgmtButton('mgmt_cmd_charlist', '👤 キャラクター一覧'),
+        mgmtButton('mgmt_cmd_rellist', '📚 元ネタ一覧'),
+        mgmtButton('mgmt_cmd_relchars', '🗂️ 元ネタ別キャラクター')
+    ));
+    rows.push(...createMenuButtons());
+
+    const over = characters.length > 25 || relatedWorks.length > 25;
+
+    return {
+        content:
+            '👤 **キャラクター・元ネタ管理**\n\n' +
+            'プルダウンから対象を選ぶと、詳細・名前変更・別名・' +
+            '削除などのボタンが出ますよ！' +
+            (over
+                ? '\n※プルダウンには先頭25件まで表示しています。' +
+                  'それ以外は言い方で操作できます。'
+                : ''),
+        components: rows.slice(0, 5)
+    };
+};
+
+// 対象別パネル（タグ）
+const mgmtTagTargetPanel = async (tag) => {
+    const artworks = await getArtworksByTagIds([tag.id]);
+
+    return {
+        content:
+            `🏷️ **タグ「${tag.name}」**\n\n` +
+            `使用作品：${artworks.length}件\n\n` +
+            '下のボタンから操作できますよ！',
+        components: [
+            new ActionRowBuilder().addComponents(
+                mgmtButton(`mgmt_tag_artworks_${tag.id}`,
+                    '🎨 作品一覧', ButtonStyle.Primary),
+                mgmtButton(`mgmt_tag_rename_${tag.id}`,
+                    '✏️ 名前変更'),
+                mgmtButton(`mgmt_tag_delete_${tag.id}`,
+                    '🗑️ 削除', ButtonStyle.Danger)
+            ),
+            new ActionRowBuilder().addComponents(
+                mgmtButton('mgmt_panel_tags', '⬅️ タグ管理へ戻る')
+            )
+        ]
+    };
+};
+
+// 対象別パネル（キャラクター）
+const mgmtCharacterTargetPanel = async (character) => {
+    const relatedWorks =
+        await getRelatedWorksByCharacter(character.id);
+
+    return {
+        content:
+            `👤 **キャラクター「${character.name}」**\n\n` +
+            `📚 元ネタ：${relatedWorks.map(w => w.name).join('、') || '未設定'}\n` +
+            `🔖 別名：${(character.aliases || []).join('、') || 'なし'}\n\n` +
+            '下のボタンから操作できますよ！',
+        components: [
+            new ActionRowBuilder().addComponents(
+                mgmtButton(`mgmt_char_detail_${character.id}`,
+                    '👤 詳細', ButtonStyle.Primary),
+                mgmtButton(`mgmt_char_artworks_${character.id}`,
+                    '🎨 関連作品'),
+                mgmtButton(`mgmt_char_rename_${character.id}`,
+                    '✏️ 名前変更')
+            ),
+            new ActionRowBuilder().addComponents(
+                mgmtButton(`mgmt_char_aliasadd_${character.id}`,
+                    '🔖 別名を追加'),
+                mgmtButton(`mgmt_char_aliasremove_${character.id}`,
+                    '🔖 別名を削除'),
+                mgmtButton(`mgmt_char_delete_${character.id}`,
+                    '🗑️ 削除', ButtonStyle.Danger)
+            ),
+            new ActionRowBuilder().addComponents(
+                mgmtButton('mgmt_panel_chars',
+                    '⬅️ キャラクター・元ネタ管理へ戻る')
+            )
+        ]
+    };
+};
+
+// 対象別パネル（元ネタ）
+const mgmtRelatedTargetPanel = async (work) => {
+    const usage = await checkRelatedWorkUsage(work.id);
+    const characters = await getCharactersByRelatedWork(work.id);
+
+    return {
+        content:
+            `📚 **元ネタ「${work.name}」**\n\n` +
+            `🔖 別名：${(work.aliases || []).join('、') || 'なし'}\n` +
+            `👤 キャラクター：${characters.length}件\n` +
+            `🎨 関連作品：${usage.count}件\n\n` +
+            '下のボタンから操作できますよ！',
+        components: [
+            new ActionRowBuilder().addComponents(
+                mgmtButton(`mgmt_rel_detail_${work.id}`,
+                    '📚 詳細', ButtonStyle.Primary),
+                mgmtButton(`mgmt_rel_chars_${work.id}`,
+                    '👤 キャラクター一覧'),
+                mgmtButton(`mgmt_rel_rename_${work.id}`,
+                    '✏️ 名前変更')
+            ),
+            new ActionRowBuilder().addComponents(
+                mgmtButton(`mgmt_rel_aliasadd_${work.id}`,
+                    '🔖 別名を追加'),
+                mgmtButton(`mgmt_rel_aliasremove_${work.id}`,
+                    '🔖 別名を削除'),
+                mgmtButton(`mgmt_rel_delete_${work.id}`,
+                    '🗑️ 削除', ButtonStyle.Danger)
+            ),
+            new ActionRowBuilder().addComponents(
+                mgmtButton('mgmt_panel_chars',
+                    '⬅️ キャラクター・元ネタ管理へ戻る')
+            )
+        ]
+    };
+};
+
+// 管理メニューの名前入力フォーム
+const mgmtNameModal = (kind, targetId, title, label, value) =>
+    new ModalBuilder()
+        .setCustomId(`mgmt_modal_${kind}_${targetId || 'new'}`)
+        .setTitle(title)
+        .addComponents(new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+                .setCustomId('name')
+                .setLabel(label)
+                .setStyle(TextInputStyle.Short)
+                .setRequired(true)
+                .setMaxLength(100)
+                .setValue(value || '')
+        ));
+
+// 言い方を送った場合と同じ処理を通す（確認・候補選択ボタンも働く）
+const runMgmtCommand = async (interaction, content) => {
+    let responded = false;
+
+    if (interaction.isModalSubmit &&
+        interaction.isModalSubmit()) {
+        await interaction.deferUpdate();
+        responded = true;
+    }
+
+    const fakeMessage = {
+        author: {
+            id: interaction.user.id,
+            bot: false,
+            username: interaction.user.username,
+            globalName: interaction.user.globalName
+        },
+        content: content,
+        channel: interaction.channel,
+        guild: interaction.guild,
+        member: interaction.member,
+        attachments: { first: () => null, size: 0 },
+        reply: async (payload) => {
+            const normalized = typeof payload === 'string'
+                ? { content: payload, components: [] }
+                : { ...payload, components: payload.components || [] };
+
+            if (!responded) {
+                responded = true;
+                return interaction.update(normalized);
+            }
+
+            if (interaction.isModalSubmit &&
+                interaction.isModalSubmit()) {
+                return interaction.editReply(normalized);
+            }
+
+            return interaction.followUp({
+                ...normalized,
+                flags: MessageFlags.Ephemeral
+            });
+        }
+    };
+
+    await handleMessage(fakeMessage);
+
+    if (!responded) {
+        await interaction.update({
+            content: '受け付けました！',
+            components: []
+        });
+    }
+};
+
+
 // メニュー・登録フロー・作者選択のインタラクション処理
 client.on('interactionCreate', async (interaction) => {
+    // 管理メニュー（直感的UI改善・第5段階）
+    if (interaction.customId.startsWith('mgmt_')) {
+        try {
+            const customId = interaction.customId;
+
+            // 名前入力フォームの送信
+            if (interaction.isModalSubmit &&
+                interaction.isModalSubmit()) {
+                const parts = customId.split('_');
+                const kind = parts[2];
+                const targetId = parts.slice(3).join('_');
+                const name = interaction.fields
+                    .getTextInputValue('name').trim();
+
+                if (!name) {
+                    await interaction.reply({
+                        content: '名前を入力してくださいね。',
+                        flags: MessageFlags.Ephemeral
+                    });
+                    return;
+                }
+
+                const tag = targetId !== 'new'
+                    ? await getTagById(targetId) : null;
+                const character = targetId !== 'new'
+                    ? await getCharacterById(targetId) : null;
+                const work = targetId !== 'new'
+                    ? await getRelatedWorkById(targetId) : null;
+
+                const commands = {
+                    newtag: `しの、タグ『${name}』を登録して`,
+                    newchar:
+                        `しの、キャラクター『${name}』を登録して`,
+                    newrel: `しの、元ネタ『${name}』を登録して`,
+                    tagrename: tag
+                        ? `しの、タグ『${tag.name}』の名前を` +
+                          `『${name}』に変更して` : null,
+                    charrename: character
+                        ? `しの、キャラクター『${character.name}』` +
+                          `の名前を『${name}』に変更して` : null,
+                    relrename: work
+                        ? `しの、元ネタ『${work.name}』を` +
+                          `『${name}』に名前変更して` : null,
+                    charaliasadd: character
+                        ? `しの、キャラクター『${character.name}』` +
+                          `に別名『${name}』を追加して` : null,
+                    charaliasremove: character
+                        ? `しの、キャラクター『${character.name}』` +
+                          `の別名『${name}』を削除して` : null,
+                    relaliasadd: work
+                        ? `しの、元ネタ『${work.name}』に別名` +
+                          `『${name}』を追加して` : null,
+                    relaliasremove: work
+                        ? `しの、元ネタ『${work.name}』の別名` +
+                          `『${name}』を削除して` : null
+                };
+
+                const command = commands[kind];
+
+                if (!command) {
+                    await interaction.reply({
+                        content:
+                            '対象が見つかりませんでした……。\n' +
+                            '「しの、メニュー」からもう一度' +
+                            '開いてくださいね。',
+                        flags: MessageFlags.Ephemeral
+                    });
+                    return;
+                }
+
+                await runMgmtCommand(interaction, command);
+                return;
+            }
+
+            // プルダウンで対象を選択
+            if (interaction.isStringSelectMenu &&
+                interaction.isStringSelectMenu()) {
+                const selectedId = interaction.values[0];
+
+                if (customId === 'mgmt_select_tag') {
+                    const tag = await getTagById(selectedId);
+                    await interaction.update(tag
+                        ? await mgmtTagTargetPanel(tag)
+                        : {
+                            content: 'そのタグは見つかりませんでした……。',
+                            components: []
+                        });
+                    return;
+                }
+
+                if (customId === 'mgmt_select_char') {
+                    const character =
+                        await getCharacterById(selectedId);
+                    await interaction.update(character
+                        ? await mgmtCharacterTargetPanel(character)
+                        : {
+                            content:
+                                'そのキャラクターは見つかりませんでした……。',
+                            components: []
+                        });
+                    return;
+                }
+
+                if (customId === 'mgmt_select_rel') {
+                    const work =
+                        await getRelatedWorkById(selectedId);
+                    await interaction.update(work
+                        ? await mgmtRelatedTargetPanel(work)
+                        : {
+                            content:
+                                'その元ネタは見つかりませんでした……。',
+                            components: []
+                        });
+                    return;
+                }
+            }
+
+            if (!interaction.isButton || !interaction.isButton()) {
+                return;
+            }
+
+            // パネルへ戻る
+            if (customId === 'mgmt_panel_tags') {
+                await interaction.update(await mgmtTagPanel());
+                return;
+            }
+
+            if (customId === 'mgmt_panel_chars') {
+                await interaction.update(
+                    await mgmtCharacterPanel());
+                return;
+            }
+
+            // 新規登録フォームを開く
+            const newModals = {
+                mgmt_new_tag: ['newtag', '新しいタグを登録',
+                    'タグの名前'],
+                mgmt_new_char: ['newchar',
+                    '新しいキャラクターを登録',
+                    'キャラクターの名前'],
+                mgmt_new_rel: ['newrel', '新しい元ネタを登録',
+                    '元ネタの名前']
+            };
+
+            if (newModals[customId]) {
+                const [kind, title, label] = newModals[customId];
+                await interaction.showModal(
+                    mgmtNameModal(kind, 'new', title, label));
+                return;
+            }
+
+            // 一覧系（言い方と同じ処理）
+            const listCommands = {
+                mgmt_cmd_taglist: 'しの、タグ一覧を見せて',
+                mgmt_cmd_taggroup: 'しの、タグ別作品一覧を見せて',
+                mgmt_cmd_charlist:
+                    'しの、キャラクター一覧を見せて',
+                mgmt_cmd_rellist: 'しの、元ネタ一覧を見せて',
+                mgmt_cmd_relchars:
+                    'しの、元ネタ別キャラクター一覧を見せて'
+            };
+
+            if (listCommands[customId]) {
+                await runMgmtCommand(
+                    interaction, listCommands[customId]);
+                return;
+            }
+
+            // 対象別ボタン mgmt_<type>_<action>_<id>
+            const match = customId.match(
+                /^mgmt_(tag|char|rel)_([a-z]+)_(.+)$/);
+
+            if (!match) return;
+
+            const [, type, action, targetId] = match;
+
+            if (type === 'tag') {
+                const tag = await getTagById(targetId);
+
+                if (!tag) {
+                    await interaction.update({
+                        content: 'そのタグは見つかりませんでした……。',
+                        components: []
+                    });
+                    return;
+                }
+
+                if (action === 'artworks') {
+                    const artworks =
+                        await getArtworksByTagIds([tag.id]);
+                    await interaction.update({
+                        content: formatTagArtworksMessage(
+                            [tag], artworks),
+                        components: [new ActionRowBuilder()
+                            .addComponents(mgmtButton(
+                                'mgmt_panel_tags',
+                                '⬅️ タグ管理へ戻る'))]
+                    });
+                    return;
+                }
+
+                if (action === 'rename') {
+                    await interaction.showModal(mgmtNameModal(
+                        'tagrename', tag.id,
+                        'タグの名前変更', '新しい名前', tag.name));
+                    return;
+                }
+
+                if (action === 'delete') {
+                    await runMgmtCommand(interaction,
+                        `しの、タグ『${tag.name}』を削除して`);
+                    return;
+                }
+            }
+
+            if (type === 'char') {
+                const character =
+                    await getCharacterById(targetId);
+
+                if (!character) {
+                    await interaction.update({
+                        content:
+                            'そのキャラクターは見つかりませんでした……。',
+                        components: []
+                    });
+                    return;
+                }
+
+                if (action === 'detail') {
+                    const details =
+                        await getCharacterDetails(character.id);
+                    await interaction.update({
+                        content:
+                            formatCharacterDetailMessage(details),
+                        components: [new ActionRowBuilder()
+                            .addComponents(mgmtButton(
+                                'mgmt_panel_chars',
+                                '⬅️ キャラクター・元ネタ管理へ戻る'))]
+                    });
+                    return;
+                }
+
+                if (action === 'artworks') {
+                    const artworks =
+                        await getArtworksByCharacter(character.id);
+                    await interaction.update({
+                        content: formatCharacterArtworksMessage(
+                            character, artworks),
+                        components: [new ActionRowBuilder()
+                            .addComponents(mgmtButton(
+                                'mgmt_panel_chars',
+                                '⬅️ キャラクター・元ネタ管理へ戻る'))]
+                    });
+                    return;
+                }
+
+                const modals = {
+                    rename: ['charrename', 'キャラクターの名前変更',
+                        '新しい名前', character.name],
+                    aliasadd: ['charaliasadd', '別名を追加',
+                        '追加する別名', ''],
+                    aliasremove: ['charaliasremove', '別名を削除',
+                        '削除する別名', '']
+                };
+
+                if (modals[action]) {
+                    const [kind, title, label, value] =
+                        modals[action];
+                    await interaction.showModal(mgmtNameModal(
+                        kind, character.id, title, label, value));
+                    return;
+                }
+
+                if (action === 'delete') {
+                    await runMgmtCommand(interaction,
+                        `しの、キャラクター『${character.name}』` +
+                        'を削除して');
+                    return;
+                }
+            }
+
+            if (type === 'rel') {
+                const work = await getRelatedWorkById(targetId);
+
+                if (!work) {
+                    await interaction.update({
+                        content:
+                            'その元ネタは見つかりませんでした……。',
+                        components: []
+                    });
+                    return;
+                }
+
+                if (action === 'detail') {
+                    const usage =
+                        await checkRelatedWorkUsage(work.id);
+                    await interaction.update({
+                        content:
+                            '📚 **元ネタの詳細**\n\n' +
+                            `**正式名称：** ${work.name}\n` +
+                            `**別名：** ${(work.aliases || []).join('、') || 'なし'}\n` +
+                            `**関連作品数：** ${usage.count}件\n` +
+                            `**登録ID：** ${work.id}`,
+                        components: [new ActionRowBuilder()
+                            .addComponents(mgmtButton(
+                                'mgmt_panel_chars',
+                                '⬅️ キャラクター・元ネタ管理へ戻る'))]
+                    });
+                    return;
+                }
+
+                if (action === 'chars') {
+                    await runMgmtCommand(interaction,
+                        `しの、『${work.name}』の` +
+                        'キャラクター一覧を見せて');
+                    return;
+                }
+
+                const modals = {
+                    rename: ['relrename', '元ネタの名前変更',
+                        '新しい名前', work.name],
+                    aliasadd: ['relaliasadd', '別名を追加',
+                        '追加する別名', ''],
+                    aliasremove: ['relaliasremove', '別名を削除',
+                        '削除する別名', '']
+                };
+
+                if (modals[action]) {
+                    const [kind, title, label, value] =
+                        modals[action];
+                    await interaction.showModal(mgmtNameModal(
+                        kind, work.id, title, label, value));
+                    return;
+                }
+
+                if (action === 'delete') {
+                    await runMgmtCommand(interaction,
+                        `しの、元ネタ『${work.name}』を削除して`);
+                    return;
+                }
+            }
+        } catch (error) {
+            console.error(
+                '管理メニューの処理でエラーが発生しました:', error);
+            try {
+                const payload = {
+                    content:
+                        'ごめんなさい、処理に失敗しました……。\n' +
+                        'もう一度試してくださいね。',
+                    flags: MessageFlags.Ephemeral
+                };
+                if (interaction.deferred || interaction.replied) {
+                    await interaction.followUp(payload);
+                } else {
+                    await interaction.reply(payload);
+                }
+            } catch (replyError) {
+                console.error(replyError);
+            }
+        }
+        return;
+    }
+
 
     // 候補選択・確認ボタン（直感的UI改善・第3段階）
     // 押せるのは依頼した本人のみ。対応する文字返信を送った場合と
@@ -9665,6 +10336,18 @@ client.on('interactionCreate', async (interaction) => {
 
             await interaction.reply({
                 ...registrationImagePrompt(registration),
+                flags: MessageFlags.Ephemeral
+            });
+            return;
+        }
+
+        // タグ／キャラクター・元ネタは管理メニューを開く
+        // （直感的UI改善・第5段階）
+        if (category === 'tags' || category === 'characters') {
+            await interaction.reply({
+                ...(category === 'tags'
+                    ? await mgmtTagPanel()
+                    : await mgmtCharacterPanel()),
                 flags: MessageFlags.Ephemeral
             });
             return;

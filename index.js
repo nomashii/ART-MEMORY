@@ -330,6 +330,48 @@ const removeTagFromArtwork = async (artworkId, tagId) => {
     return { removed: true, artwork: artwork, tag: tag };
 };
 
+
+// 指定したタグがすべて付いている作品を取得する
+// 複数タグ指定時は、両方付いた作品だけに絞る
+const getArtworksByTagIds = async (tagIds) => {
+    const artworks = await loadArtworks();
+
+    return artworks.filter(artwork =>
+        tagIds.every(tagId =>
+            (artwork.tagIds || []).includes(tagId)
+        )
+    );
+};
+
+// タグ別作品一覧の表示文を作る
+const formatTagArtworksMessage = (tags, artworks) => {
+    const tagNames = tags.map(tag => tag.name).join('」「');
+
+    if (artworks.length === 0) {
+        return (
+            `タグ「${tagNames}」が付いた作品はまだありません！\n` +
+            '作品にタグを追加すると、ここに表示されますよ。'
+        );
+    }
+
+    const artworkList = artworks
+        .slice(0, 10)
+        .map((artwork, index) =>
+            `${index + 1}. **${artwork.title}**\n` +
+            `   作者：${artwork.author || '不明'}`
+        )
+        .join('\n\n');
+
+    return (
+        `🏷️ **タグ「${tagNames}」の作品一覧**\n\n` +
+        `登録作品数：${artworks.length}件\n\n` +
+        artworkList +
+        (artworks.length > 10
+            ? '\n\n※作品は先頭10件を表示しています。'
+            : '')
+    );
+};
+
 // 登録済みの元ネタを名前・別名から検索する
 const findRelatedWorks = async (name) => {
     const relatedWorks = await loadRelatedWorks();
@@ -2924,6 +2966,143 @@ if (
     return;
 }
 
+
+// タグ別作品一覧を表示
+// 「タグ一覧」「作品一覧」に吸われないよう、それらより先に判定する。
+// キーワード判定は「」の外側だけで行う。
+// タグは「タグ『水彩』『集合絵』の作品」のように複数指定でき、
+// その場合は両方付いた作品だけに絞る。
+if (
+    commandTextWithoutQuotedNames.includes('タグ別作品一覧') ||
+    commandTextWithoutQuotedNames.includes('タグごとの作品') ||
+    (
+        commandTextWithoutQuotedNames.includes('タグ') &&
+        commandTextWithoutQuotedNames.includes('作品') &&
+        (
+            commandTextWithoutQuotedNames.includes('見せて') ||
+            commandTextWithoutQuotedNames.includes('一覧') ||
+            commandTextWithoutQuotedNames.includes('教えて') ||
+            commandTextWithoutQuotedNames.includes('表示') ||
+            commandTextWithoutQuotedNames.includes('検索')
+        )
+    )
+) {
+    try {
+        const nameMatches = [
+            ...commandText.matchAll(/[「『“"](.+?)[」』”"]/g)
+        ];
+        const tagNames = [...new Set(
+            nameMatches.map(match => match[1].trim())
+        )].filter(name => name && name.length <= 50);
+
+        // タグ名の指定がない場合は、タグごとにまとめて表示する
+        if (tagNames.length === 0) {
+            const tags = await getTagList();
+            const artworks = await loadArtworks();
+
+            if (tags.length === 0 && artworks.length === 0) {
+                await message.reply(
+                    'まだタグも作品も登録されていません！\n' +
+                    '「しの、タグ『水彩』を登録して」のように登録できますよ。'
+                );
+                return;
+            }
+
+            const groups = [];
+
+            for (const tag of tags.slice(0, 10)) {
+                const taggedArtworks = artworks.filter(artwork =>
+                    (artwork.tagIds || []).includes(tag.id)
+                );
+
+                const titles = taggedArtworks.length > 0
+                    ? taggedArtworks
+                        .slice(0, 10)
+                        .map(artwork => `・${artwork.title}`)
+                        .join('\n') +
+                        (taggedArtworks.length > 10
+                            ? `\n・ほか${taggedArtworks.length - 10}件`
+                            : '')
+                    : '・まだ作品がありません';
+
+                groups.push(
+                    `🏷️ **${tag.name}**（${taggedArtworks.length}件）\n${titles}`
+                );
+            }
+
+            // タグが付いていない作品も漏らさず表示する
+            const tagIds = new Set(tags.map(tag => tag.id));
+            const untagged = artworks.filter(artwork =>
+                !(artwork.tagIds || []).some(id => tagIds.has(id))
+            );
+
+            if (untagged.length > 0) {
+                groups.push(
+                    `🏷️ **タグ未設定**（${untagged.length}件）\n` +
+                    untagged
+                        .slice(0, 10)
+                        .map(artwork => `・${artwork.title}`)
+                        .join('\n') +
+                    (untagged.length > 10
+                        ? `\n・ほか${untagged.length - 10}件`
+                        : '')
+                );
+            }
+
+            await message.reply(
+                `🏷️ **タグ別作品一覧**\n\n` +
+                `${groups.join('\n\n')}` +
+                (tags.length > 10
+                    ? '\n\n※先頭10件のタグを表示しています。' +
+                      '特定のタグは「タグ『名前』の作品を見せて」と' +
+                      '聞いてくださいね！'
+                    : '')
+            );
+            return;
+        }
+
+        const resolvedTags = [];
+
+        for (const tagName of tagNames) {
+            const matches = await findTags(tagName);
+
+            if (matches.length === 0) {
+                const similarTags = await findSimilarTags(tagName);
+                const candidates = similarTags.length > 0
+                    ? '\n\n似たタグが見つかりました！\n' +
+                      similarTags
+                          .slice(0, 10)
+                          .map(tag => `・${tag.name}`)
+                          .join('\n')
+                    : '';
+
+                await message.reply(
+                    `「${tagName}」というタグは見つかりませんでした……。` +
+                    candidates +
+                    '\n「しの、タグ一覧を見せて」で登録済みのタグを' +
+                    '確認できますよ。'
+                );
+                return;
+            }
+
+            resolvedTags.push(matches[0]);
+        }
+
+        const artworks = await getArtworksByTagIds(
+            resolvedTags.map(tag => tag.id)
+        );
+
+        await message.reply(
+            formatTagArtworksMessage(resolvedTags, artworks)
+        );
+    } catch (error) {
+        console.error(error);
+        await message.reply('タグ別作品一覧の取得に失敗しました……。');
+    }
+
+    return;
+}
+
 // タグを登録
 // キーワード判定は引用符の外側だけで行い、名前内の語で誤判定しない
 if (
@@ -3013,9 +3192,17 @@ if (
             return;
         }
 
+        const artworks = await loadArtworks();
+
         const displayList = tags
             .slice(0, 30)
-            .map((tag, index) => `${index + 1}. **${tag.name}**`)
+            .map((tag, index) => {
+                const count = artworks.filter(artwork =>
+                    (artwork.tagIds || []).includes(tag.id)
+                ).length;
+
+                return `${index + 1}. **${tag.name}**（${count}件）`;
+            })
             .join('\n');
 
         await message.reply(

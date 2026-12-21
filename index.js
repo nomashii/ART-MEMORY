@@ -35,6 +35,8 @@ const characterDeleteConfirmations = new Map();
 const artworkCharacterAddSelections = new Map();
 const artworkCharacterRemoveSelections = new Map();
 const tagRegistrationConfirmations = new Map();
+const artworkTagSelections = new Map();
+const artworkTagConfirmations = new Map();
 
 // 名前の表記揺れを整える
 const normalizeName = (name) => {
@@ -242,6 +244,90 @@ const getTagCount = async () => {
     const tags = await loadTags();
 
     return tags.length;
+};
+
+// IDからタグを取得する
+const getTagById = async (tagId) => {
+    const tags = await loadTags();
+
+    return tags.find(tag => tag.id === tagId) || null;
+};
+
+// 作品に付いているタグを取得する
+// tagIds が無い既存作品データは、タグなしとして扱う
+const getTagsByArtwork = async (artwork) => {
+    const tags = await loadTags();
+    const tagIds = artwork.tagIds || [];
+
+    return tagIds
+        .map(tagId => tags.find(tag => tag.id === tagId))
+        .filter(tag => tag);
+};
+
+// 作品にタグを追加する
+const addTagToArtwork = async (artworkId, tagId) => {
+    const tag = await getTagById(tagId);
+
+    if (!tag) {
+        throw new Error('タグが見つかりません。');
+    }
+
+    const artworks = await loadArtworks();
+    const artwork = artworks.find(item => item.id === artworkId);
+
+    if (!artwork) {
+        throw new Error('作品が見つかりません。');
+    }
+
+    artwork.tagIds = artwork.tagIds || [];
+
+    if (artwork.tagIds.includes(tagId)) {
+        return { added: false, artwork: artwork, tag: tag };
+    }
+
+    artwork.tagIds.push(tagId);
+
+    await fs.writeFile(
+        DATA_FILE,
+        JSON.stringify(artworks, null, 2),
+        'utf8'
+    );
+
+    return { added: true, artwork: artwork, tag: tag };
+};
+
+// 作品からタグを外す
+const removeTagFromArtwork = async (artworkId, tagId) => {
+    const tag = await getTagById(tagId);
+
+    if (!tag) {
+        throw new Error('タグが見つかりません。');
+    }
+
+    const artworks = await loadArtworks();
+    const artwork = artworks.find(item => item.id === artworkId);
+
+    if (!artwork) {
+        throw new Error('作品が見つかりません。');
+    }
+
+    artwork.tagIds = artwork.tagIds || [];
+
+    const index = artwork.tagIds.indexOf(tagId);
+
+    if (index === -1) {
+        return { removed: false, artwork: artwork, tag: tag };
+    }
+
+    artwork.tagIds.splice(index, 1);
+
+    await fs.writeFile(
+        DATA_FILE,
+        JSON.stringify(artworks, null, 2),
+        'utf8'
+    );
+
+    return { removed: true, artwork: artwork, tag: tag };
 };
 
 // 登録済みの元ネタを名前・別名から検索する
@@ -1325,6 +1411,132 @@ const loadArtworks = async () => {
     }
 };
 
+// 作品へのタグ追加・解除を実行し、結果の表示文を作る
+// tagNames は複数指定に対応する。未登録タグは確認待ちにして案内文を返す
+const executeArtworkTags = async (userId, artwork, tagNames, action) => {
+    const resolvedTags = [];
+    const unregisteredNames = [];
+
+    for (const tagName of tagNames) {
+        const matches = await findTags(tagName);
+
+        if (matches.length > 0) {
+            resolvedTags.push(matches[0]);
+        } else if (action === 'add') {
+            unregisteredNames.push(tagName);
+        } else {
+            unregisteredNames.push(tagName);
+        }
+    }
+
+    if (action === 'add' && unregisteredNames.length > 0) {
+        const similarLines = [];
+
+        for (const name of unregisteredNames) {
+            const similarTags = await findSimilarTags(name);
+
+            if (similarTags.length > 0) {
+                similarLines.push(
+                    `「${name}」に似たタグ：` +
+                    similarTags.slice(0, 5)
+                        .map(tag => tag.name).join('、')
+                );
+            }
+        }
+
+        artworkTagConfirmations.set(userId, {
+            artwork: { id: artwork.id, title: artwork.title },
+            tagNames: tagNames
+        });
+
+        return (
+            'まだ登録されていないタグがあります！\n\n' +
+            unregisteredNames.map(name => `・${name}`).join('\n') +
+            (similarLines.length > 0
+                ? `\n\n${similarLines.join('\n')}`
+                : '') +
+            '\n\n新しいタグとして登録して、作品に追加しますか？\n' +
+            '登録する場合は「登録する」、やめる場合は「キャンセル」と送ってくださいね！'
+        );
+    }
+
+    const addedNames = [];
+    const alreadyNames = [];
+    const removedNames = [];
+    const notAttachedNames = [];
+    let latestArtwork = artwork;
+
+    for (const tag of resolvedTags) {
+        if (action === 'add') {
+            const result = await addTagToArtwork(artwork.id, tag.id);
+            latestArtwork = result.artwork;
+
+            if (result.added) {
+                addedNames.push(tag.name);
+            } else {
+                alreadyNames.push(tag.name);
+            }
+        } else {
+            const result = await removeTagFromArtwork(artwork.id, tag.id);
+            latestArtwork = result.artwork;
+
+            if (result.removed) {
+                removedNames.push(tag.name);
+            } else {
+                notAttachedNames.push(tag.name);
+            }
+        }
+    }
+
+    // 最新の作品データから現在のタグ一覧を作る
+    const artworks = await loadArtworks();
+    const currentArtwork =
+        artworks.find(item => item.id === artwork.id) || latestArtwork;
+    const currentTags = await getTagsByArtwork(currentArtwork);
+    const currentTagNames =
+        currentTags.map(tag => tag.name).join('、') || 'なし';
+
+    const lines = [];
+
+    if (action === 'add') {
+        if (addedNames.length > 0) {
+            lines.push(
+                '作品にタグを追加しました！\n\n' +
+                `🎨 作品：${artwork.title}\n` +
+                `🏷️ 追加したタグ：${addedNames.join('、')}`
+            );
+        }
+
+        if (alreadyNames.length > 0) {
+            lines.push(
+                `作品「${artwork.title}」には、既にタグ` +
+                `「${alreadyNames.join('、')}」が付いています！`
+            );
+        }
+    } else {
+        if (removedNames.length > 0) {
+            lines.push(
+                '作品からタグを外しました！\n\n' +
+                `🎨 作品：${artwork.title}\n` +
+                `🏷️ 外したタグ：${removedNames.join('、')}`
+            );
+        }
+
+        const missingNames = [...notAttachedNames, ...unregisteredNames];
+
+        if (missingNames.length > 0) {
+            lines.push(
+                `作品「${artwork.title}」には、タグ` +
+                `「${missingNames.join('、')}」は付いていません！`
+            );
+        }
+    }
+
+    lines.push(`現在のタグ：${currentTagNames}`);
+
+    return lines.join('\n\n');
+};
+
 // 作品へのキャラクター追加を実行し、結果の表示文を作る
 const executeArtworkCharacterAdd = async (artwork, character) => {
     const result = await addCharacterToArtwork(
@@ -2322,6 +2534,109 @@ return;
         return;
     }
 
+    // 作品へのタグ追加で、未登録タグの登録確認待ち
+    const artworkTagConfirmation =
+        artworkTagConfirmations.get(userId);
+
+    if (artworkTagConfirmation) {
+        const answer = message.content.trim();
+
+        if (
+            answer === 'キャンセル' ||
+            answer === 'やめる' ||
+            answer === 'いいえ'
+        ) {
+            artworkTagConfirmations.delete(userId);
+            await message.reply(
+                '分かりました！タグの追加をキャンセルしますね。'
+            );
+            return;
+        }
+
+        if (answer === '登録する' || answer === 'はい') {
+            artworkTagConfirmations.delete(userId);
+
+            try {
+                for (const tagName of artworkTagConfirmation.tagNames) {
+                    await createTag(tagName);
+                }
+
+                await message.reply(
+                    await executeArtworkTags(
+                        userId,
+                        artworkTagConfirmation.artwork,
+                        artworkTagConfirmation.tagNames,
+                        'add'
+                    )
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply(
+                    '作品へのタグ追加に失敗しました……。'
+                );
+            }
+
+            return;
+        }
+
+        await message.reply(
+            '未登録タグの登録確認中です。\n' +
+            '登録する場合は「登録する」、やめる場合は「キャンセル」と送ってくださいね！'
+        );
+        return;
+    }
+
+    // 作品へのタグ追加・解除の候補選択待ち（同名作品の選択）
+    const artworkTagSelection = artworkTagSelections.get(userId);
+
+    if (artworkTagSelection) {
+        const answer = message.content.trim();
+
+        if (answer === 'キャンセル' || answer === 'やめる') {
+            artworkTagSelections.delete(userId);
+            await message.reply('分かりました！キャンセルしますね。');
+            return;
+        }
+
+        const selectedNumber = parseSelectionNumber(answer);
+
+        if (selectedNumber !== null) {
+            if (
+                selectedNumber < 1 ||
+                selectedNumber > artworkTagSelection.candidates.length
+            ) {
+                await message.reply(
+                    `候補は1〜${artworkTagSelection.candidates.length}番です。` +
+                    '番号で選んでくださいね！'
+                );
+                return;
+            }
+
+            const selected =
+                artworkTagSelection.candidates[selectedNumber - 1];
+
+            artworkTagSelections.delete(userId);
+
+            try {
+                await message.reply(
+                    await executeArtworkTags(
+                        userId,
+                        selected,
+                        artworkTagSelection.tagNames,
+                        artworkTagSelection.action
+                    )
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply(
+                    '作品へのタグ追加・解除に失敗しました……。'
+                );
+            }
+
+            return;
+        }
+    }
+
     // 作品へのキャラクター追加の候補選択待ち
     // （同名作品の選択 → 同名キャラクターの選択、の2段階に対応）
     const artworkCharacterAddSelection =
@@ -2486,6 +2801,128 @@ const extractArtworkKeyword = (text) => {
 
     return null;
 };
+
+// 作品へのタグ追加・解除
+// 「タグ『○○』を追加して」はタグ登録の判定にも当てはまるため、
+// タグ登録より先に判定する。キーワード判定は「」の外側だけで行う。
+// タグは「タグ『水彩』『集合絵』」のように複数指定できる。
+if (
+    commandTextWithoutQuotedNames.includes('作品') &&
+    commandTextWithoutQuotedNames.includes('タグ') &&
+    (
+        commandTextWithoutQuotedNames.includes('追加') ||
+        commandTextWithoutQuotedNames.includes('付けて') ||
+        commandTextWithoutQuotedNames.includes('関連付け') ||
+        commandTextWithoutQuotedNames.includes('解除') ||
+        commandTextWithoutQuotedNames.includes('外して') ||
+        commandTextWithoutQuotedNames.includes('取り除いて')
+    )
+) {
+    try {
+        const action = (
+            commandTextWithoutQuotedNames.includes('解除') ||
+            commandTextWithoutQuotedNames.includes('外して') ||
+            commandTextWithoutQuotedNames.includes('取り除いて')
+        ) ? 'remove' : 'add';
+
+        const artworkLabelMatch = commandText.match(
+            /作品\s*[「『“"](.+?)[」』”"]/
+        );
+        const nameMatches = [
+            ...commandText.matchAll(/[「『“"](.+?)[」』”"]/g)
+        ];
+
+        let artworkName = null;
+        let tagNames = [];
+
+        if (artworkLabelMatch) {
+            artworkName = artworkLabelMatch[1].trim();
+            // 作品名の「」以外を、すべてタグ名として読む
+            tagNames = nameMatches
+                .map(match => match[1].trim())
+                .filter(name => name !== artworkName);
+        } else if (nameMatches.length >= 2) {
+            artworkName = nameMatches[0][1].trim();
+            tagNames = nameMatches.slice(1)
+                .map(match => match[1].trim());
+        }
+
+        // 同じタグの重複指定と空・長すぎる名前を除く
+        tagNames = [...new Set(tagNames)]
+            .filter(name => name && name.length <= 50);
+
+        if (!artworkName || tagNames.length === 0) {
+            await message.reply(
+                '作品名とタグ名を、それぞれ「」で囲んで' +
+                '教えてくださいね！\n' +
+                '例：「しの、作品『○○』にタグ『△△』を追加して」'
+            );
+            return;
+        }
+
+        const artworks = await loadArtworks();
+        const normalizedArtworkName = normalizeName(artworkName);
+        const artworkMatches = artworks.filter(
+            item =>
+                normalizeName(item.title || '') ===
+                normalizedArtworkName
+        );
+
+        if (artworkMatches.length === 0) {
+            await message.reply(
+                `「${artworkName}」という作品は` +
+                '見つかりませんでした……。\n' +
+                '作品タイトルを確認してみてくださいね。'
+            );
+            return;
+        }
+
+        if (artworkMatches.length > 1) {
+            const candidates = artworkMatches.map(
+                (artwork, index) =>
+                    `${index + 1}. **${artwork.title}**\n` +
+                    `   作者：${artwork.author || '不明'}`
+            );
+
+            artworkTagSelections.set(userId, {
+                action: action,
+                tagNames: tagNames,
+                candidates: artworkMatches.map(artwork => ({
+                    id: artwork.id,
+                    title: artwork.title
+                }))
+            });
+
+            await message.reply(
+                `「${artworkName}」という名前の作品が` +
+                `複数見つかりました！\n\n${candidates.join('\n\n')}\n\n` +
+                (action === 'add'
+                    ? 'どの作品にタグを追加しますか？'
+                    : 'どの作品からタグを外しますか？') +
+                '番号で選んでくださいね！\n' +
+                '（やめる場合は「キャンセル」と送ってください）'
+            );
+            return;
+        }
+
+        await message.reply(
+            await executeArtworkTags(
+                userId,
+                artworkMatches[0],
+                tagNames,
+                action
+            )
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply(
+            '作品へのタグ追加・解除に失敗しました……。'
+        );
+    }
+
+    return;
+}
 
 // タグを登録
 // キーワード判定は引用符の外側だけで行い、名前内の語で誤判定しない
@@ -4519,6 +4956,11 @@ if (
             Math.floor(Math.random() * artworks.length)
         ];
 
+        // タグを取得（tagIds が無い既存作品はタグなしとして扱う）
+        const artworkTags = await getTagsByArtwork(artwork);
+        const tagDisplay =
+            artworkTags.map(tag => tag.name).join('、') || 'なし';
+
         const imagePath = path.join(UPLOAD_DIR, artwork.imageFile);
 
         // 画像付きで紹介
@@ -4526,7 +4968,8 @@ if (
             content:
                 `🎲 **過去作品を発掘！**\n\n` +
                 `**${artwork.title}**\n` +
-                `作者：${artwork.author}`,
+                `作者：${artwork.author}\n` +
+                `🏷️ タグ：${tagDisplay}`,
             files: [imagePath]
         });
 
@@ -4936,6 +5379,11 @@ const descriptionDisplay = artwork.description
             }).join('\n\n');
         }
 
+        // タグを取得（tagIds が無い既存作品はタグなしとして扱う）
+        const artworkTags = await getTagsByArtwork(artwork);
+        const tagDisplay =
+            artworkTags.map(tag => tag.name).join('、') || 'なし';
+
         const imagePath = path.join(UPLOAD_DIR, artwork.imageFile);
 
         // 作品詳細とコメントを画像付きで表示
@@ -4946,7 +5394,8 @@ const descriptionDisplay = artwork.description
                 
                 `**作者：** ${artwork.author}\n` +
                 `**登録者：** ${registeredBy}\n` +
-                `**登録日時：** ${date}\n\n` +
+                `**登録日時：** ${date}\n` +
+                `🏷️ **タグ：** ${tagDisplay}\n\n` +
                 `📝 **紹介文：**\n${descriptionDisplay}\n\n` +
                 `💬 **コメント一覧（${artworkComments.length}件）**\n\n` +
 

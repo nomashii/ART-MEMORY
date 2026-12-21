@@ -1394,6 +1394,154 @@ if (
 }
 
 
+// 元ネタ別キャラクター一覧を表示
+// 「キャラクター一覧」より先に判定する（下の全件一覧に吸われないため）
+if (
+    commandText.includes('キャラクター一覧') &&
+    (
+        commandText.includes('元ネタ') ||
+        /[「『“"].+?[」』”"]\s*のキャラクター一覧/.test(commandText)
+    )
+) {
+    try {
+        const nameMatch = commandText.match(
+            /[「『“"](.+?)[」』”"]/
+        );
+
+        // 元ネタ名の指定がない場合は、元ネタごとにまとめて表示する
+        if (!nameMatch) {
+            const relatedWorks = await getRelatedWorkList();
+
+            if (relatedWorks.length === 0) {
+                await message.reply('まだ元ネタは登録されていません！');
+                return;
+            }
+
+            const groups = [];
+
+            for (const work of relatedWorks.slice(0, 10)) {
+                const characters = (
+                    await getCharactersByRelatedWork(work.id)
+                ).sort((a, b) =>
+                    a.name.localeCompare(b.name, 'ja')
+                );
+
+                const names = characters.length > 0
+                    ? characters
+                        .slice(0, 10)
+                        .map(character => `・${character.name}`)
+                        .join('\n') +
+                        (characters.length > 10
+                            ? `\n・ほか${characters.length - 10}件`
+                            : '')
+                    : '・まだ登録されていません';
+
+                groups.push(
+                    `📚 **${work.name}**（${characters.length}件）\n${names}`
+                );
+            }
+
+            // 元ネタが未設定のキャラクターも漏らさず表示する
+            const workIds = new Set(relatedWorks.map(work => work.id));
+            const unassigned = (await loadCharacters())
+                .filter(character =>
+                    !(character.relatedWorkIds || []).some(
+                        id => workIds.has(id)
+                    )
+                )
+                .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+
+            if (unassigned.length > 0) {
+                groups.push(
+                    `📚 **元ネタ未設定**（${unassigned.length}件）\n` +
+                    unassigned
+                        .slice(0, 10)
+                        .map(character => `・${character.name}`)
+                        .join('\n') +
+                    (unassigned.length > 10
+                        ? `\n・ほか${unassigned.length - 10}件`
+                        : '')
+                );
+            }
+
+            await message.reply(
+                `👤 **元ネタ別キャラクター一覧**\n\n` +
+                `${groups.join('\n\n')}` +
+                (relatedWorks.length > 10
+                    ? '\n\n※先頭10件の元ネタを表示しています。' +
+                      '特定の元ネタは「元ネタ名」のキャラクター一覧、' +
+                      'と聞いてくださいね！'
+                    : '')
+            );
+            return;
+        }
+
+        const relatedWorkName = nameMatch[1].trim();
+        const matches = await findRelatedWorks(relatedWorkName);
+
+        if (matches.length === 0) {
+            await message.reply(
+                `「${relatedWorkName}」という元ネタは見つかりませんでした！`
+            );
+            return;
+        }
+
+        if (matches.length > 1) {
+            const candidates = matches
+                .map(work => `・${work.name}`)
+                .join('\n');
+
+            await message.reply(
+                `複数の候補が見つかりました！\n\n${candidates}\n\n対象を確認してください。`
+            );
+            return;
+        }
+
+        const target = matches[0];
+        const characters = (
+            await getCharactersByRelatedWork(target.id)
+        ).sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+
+        if (characters.length === 0) {
+            await message.reply(
+                `「${target.name}」のキャラクターはまだ登録されていません！`
+            );
+            return;
+        }
+
+        const displayList = characters
+            .slice(0, 30)
+            .map((character, index) => {
+                const aliases = character.aliases?.length
+                    ? character.aliases.join('、')
+                    : 'なし';
+
+                return (
+                    `${index + 1}. **${character.name}**\n` +
+                    `   別名：${aliases}`
+                );
+            })
+            .join('\n\n');
+
+        await message.reply(
+            `👤 **${target.name} のキャラクター一覧**\n\n` +
+            `${displayList}\n\n` +
+            `登録数：${characters.length}件` +
+            (characters.length > 30
+                ? '\n※先頭30件を表示しています。'
+                : '') +
+            '\n詳しく知りたい場合は「キャラクター『名前』の詳細を見せて」と聞いてくださいね！'
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('元ネタ別キャラクター一覧の取得に失敗しました！');
+    }
+
+    return;
+}
+
+
 // キャラクター一覧を表示
 if (
     commandText.includes('キャラクター一覧') ||

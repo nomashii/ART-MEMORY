@@ -18,6 +18,11 @@ const { randomUUID } = require('node:crypto');
 
 // 応答処理などで例外が漏れた場合も、ターミナルに詳細を残す
 // （Discord側に「問題が発生しました」とだけ出て原因が分からない事態を防ぐ）
+process.on('uncaughtException', (error) => {
+    // botを落とさず、ターミナルに詳細を残す
+    console.error('予期しないエラーが発生しました:', error);
+});
+
 process.on('unhandledRejection', (error) => {
     console.error('未処理のエラーが発生しました:', error);
     if (error && error.rawError) {
@@ -33,6 +38,166 @@ const UPLOAD_DIR = path.join(__dirname, 'uploads');
 const FAVORITES_FILE = path.join(__dirname, 'data', 'favorites.json');
 const COMMENTS_FILE = path.join(__dirname, 'data', 'comments.json');
 const TAGS_FILE = path.join(__dirname, 'data', 'tags.json');
+
+// ===== データ保護（優先4） =====
+// バックアップは data/backups/ に作る。.gitignore で data/ ごと
+// 除外されているため、公開リポジトリに実データは入らない。
+const BACKUP_DIR = path.join(__dirname, 'data', 'backups');
+const BACKUP_GENERATIONS = 10;
+const ALL_DATA_FILES = [
+    DATA_FILE, RELATED_WORKS_FILE, CHARACTERS_FILE,
+    TAGS_FILE, FAVORITES_FILE, COMMENTS_FILE
+];
+
+const backupTimestamp = () =>
+    new Date().toISOString().replace(/[:.]/g, '-');
+
+// 対象ファイルのバックアップ一覧（新しい順）
+const listBackups = async (file) => {
+    const base = path.basename(file, '.json');
+    try {
+        const names = await fs.readdir(BACKUP_DIR);
+        return names
+            .filter(name => name.startsWith(`${base}.`) &&
+                name.endsWith('.json') &&
+                !name.includes('.broken-'))
+            .sort()
+            .reverse()
+            .map(name => path.join(BACKUP_DIR, name));
+    } catch (error) {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+    }
+};
+
+// 現在のファイルをバックアップし、古い世代を整理する
+const backupJsonFile = async (file) => {
+    let content;
+    try {
+        content = await fs.readFile(file, 'utf8');
+    } catch (error) {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+    }
+    // 壊れた内容は通常バックアップに混ぜない
+    try {
+        if (!Array.isArray(JSON.parse(content))) return null;
+    } catch {
+        return null;
+    }
+    await fs.mkdir(BACKUP_DIR, { recursive: true });
+    const base = path.basename(file, '.json');
+    const dest = path.join(
+        BACKUP_DIR, `${base}.${backupTimestamp()}.json`);
+    await fs.writeFile(dest, content, 'utf8');
+    const backups = await listBackups(file);
+    for (const old of backups.slice(BACKUP_GENERATIONS)) {
+        await fs.unlink(old).catch(() => {});
+    }
+    return dest;
+};
+
+// 全データファイルのバックアップを作る
+const backupAllDataFiles = async () => {
+    const made = [];
+    for (const file of ALL_DATA_FILES) {
+        const dest = await backupJsonFile(file).catch(error => {
+            console.error('バックアップに失敗しました:', file, error);
+            return null;
+        });
+        if (dest) made.push(dest);
+    }
+    return made;
+};
+
+// 壊れたJSONを退避し、最新バックアップから復旧した内容を返す。
+// バックアップが無ければ空一覧として扱う（壊れた原本は退避済み）。
+const recoverBrokenJson = async (file, brokenContent) => {
+    console.error(
+        `データファイルが壊れています: ${file} バックアップから復旧を試みます。`);
+    await fs.mkdir(BACKUP_DIR, { recursive: true });
+    const base = path.basename(file, '.json');
+    const brokenPath = path.join(
+        BACKUP_DIR, `${base}.broken-${backupTimestamp()}.json`);
+    await fs.writeFile(brokenPath, brokenContent, 'utf8')
+        .catch(() => {});
+    for (const backup of await listBackups(file)) {
+        try {
+            const content = await fs.readFile(backup, 'utf8');
+            if (Array.isArray(JSON.parse(content))) {
+                await writeFileAtomic(file, content);
+                console.error(
+                    `バックアップから復旧しました: ${backup}`);
+                return content;
+            }
+        } catch {
+            // 次の世代を試す
+        }
+    }
+    console.error(
+        '使えるバックアップが無いため、空の一覧として扱います。' +
+        `壊れたファイルは ${brokenPath} に退避しました。`);
+    return '[]';
+};
+
+// JSONファイルの内容を文字列で読む。
+// ファイルが無ければ ENOENT を投げる（従来の呼び出し側の判定を維持）。
+// 壊れていたらバックアップから復旧した内容を返す。
+const readJsonText = async (file) => {
+    const content = await fs.readFile(file, 'utf8');
+    try {
+        if (!Array.isArray(JSON.parse(content))) {
+            throw new Error('JSONの形式が一覧ではありません');
+        }
+        return content;
+    } catch {
+        return recoverBrokenJson(file, content);
+    }
+};
+
+// 一時ファイルに書いてから置き換える（書き込み途中で落ちても
+// 元のファイルが壊れない）
+const writeFileAtomic = async (file, content) => {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const temp = path.join(
+        path.dirname(file),
+        `.${path.basename(file)}.tmp-${process.pid}-` +
+        randomUUID().replace(/-/g, ''));
+    try {
+        await fs.writeFile(temp, content, 'utf8');
+        await fs.rename(temp, file);
+    } catch (error) {
+        await fs.unlink(temp).catch(() => {});
+        throw error;
+    }
+};
+
+// ファイルごとの保存を順番に実行し、同時保存で壊れないようにする
+const saveQueues = new Map();
+const saveJsonFile = (file, value) => {
+    const previous = saveQueues.get(file) || Promise.resolve();
+    const task = previous.catch(() => {}).then(async () => {
+        // 上書き前に現在の中身をバックアップする
+        await backupJsonFile(file).catch(error => {
+            console.error('バックアップに失敗しました:', file, error);
+        });
+        await writeFileAtomic(
+            file, JSON.stringify(value, null, 2));
+    });
+    saveQueues.set(file, task);
+    return task;
+};
+
+// メッセージ・ボタン操作を1つずつ順番に処理し、
+// 同時操作で読み込み→保存が競合して変更が消えるのを防ぐ
+// （3人グループ向けのため、順番待ちでも体感はほぼ変わらない）
+let operationQueue = Promise.resolve();
+const enqueueOperation = (operation) => {
+    const task = operationQueue.catch(() => {}).then(operation);
+    operationQueue = task;
+    return task;
+};
+
 
 // 登録途中のユーザーを管理
 const registrations = new Map();
@@ -155,7 +320,7 @@ const parseSelectionNumber = (answer) => {
 // 元ネタ一覧を読み込む
 const loadRelatedWorks = async () => {
     try {
-        const data = await fs.readFile(RELATED_WORKS_FILE, 'utf8');
+        const data = await readJsonText(RELATED_WORKS_FILE);
         return JSON.parse(data);
     } catch (error) {
         if (error.code === 'ENOENT') {
@@ -172,17 +337,13 @@ const saveRelatedWorks = async (relatedWorks) => {
         recursive: true
     });
 
-    await fs.writeFile(
-        RELATED_WORKS_FILE,
-        JSON.stringify(relatedWorks, null, 2),
-        'utf8'
-    );
+    await saveJsonFile(RELATED_WORKS_FILE, relatedWorks);
 };
 
 // キャラクター一覧を読み込む
 const loadCharacters = async () => {
     try {
-        const data = await fs.readFile(CHARACTERS_FILE, 'utf8');
+        const data = await readJsonText(CHARACTERS_FILE);
         return JSON.parse(data);
     } catch (error) {
         if (error.code === 'ENOENT') {
@@ -199,17 +360,13 @@ const saveCharacters = async (characters) => {
         recursive: true
     });
 
-    await fs.writeFile(
-        CHARACTERS_FILE,
-        JSON.stringify(characters, null, 2),
-        'utf8'
-    );
+    await saveJsonFile(CHARACTERS_FILE, characters);
 };
 
 // タグ一覧を読み込む（ファイルが無い初回は空一覧）
 const loadTags = async () => {
     try {
-        const data = await fs.readFile(TAGS_FILE, 'utf8');
+        const data = await readJsonText(TAGS_FILE);
         return JSON.parse(data);
     } catch (error) {
         if (error.code === 'ENOENT') {
@@ -226,11 +383,7 @@ const saveTags = async (tags) => {
         recursive: true
     });
 
-    await fs.writeFile(
-        TAGS_FILE,
-        JSON.stringify(tags, null, 2),
-        'utf8'
-    );
+    await saveJsonFile(TAGS_FILE, tags);
 };
 
 // タグの表記揺れ比較用に、カタカナをひらがなに寄せる
@@ -403,11 +556,7 @@ const addTagToArtwork = async (artworkId, tagId) => {
 
     artwork.tagIds.push(tagId);
 
-    await fs.writeFile(
-        DATA_FILE,
-        JSON.stringify(artworks, null, 2),
-        'utf8'
-    );
+    await saveJsonFile(DATA_FILE, artworks);
 
     return { added: true, artwork: artwork, tag: tag };
 };
@@ -437,11 +586,7 @@ const removeTagFromArtwork = async (artworkId, tagId) => {
 
     artwork.tagIds.splice(index, 1);
 
-    await fs.writeFile(
-        DATA_FILE,
-        JSON.stringify(artworks, null, 2),
-        'utf8'
-    );
+    await saveJsonFile(DATA_FILE, artworks);
 
     return { removed: true, artwork: artwork, tag: tag };
 };
@@ -536,11 +681,7 @@ const deleteTag = async (tagId) => {
     }
 
     if (removedCount > 0) {
-        await fs.writeFile(
-            DATA_FILE,
-            JSON.stringify(artworks, null, 2),
-            'utf8'
-        );
+        await saveJsonFile(DATA_FILE, artworks);
     }
 
     await saveTags(tags.filter(item => item.id !== tagId));
@@ -979,7 +1120,7 @@ const addRelatedWorkToArtwork = async (artworkId, relatedWorkId) => {
         throw new Error('元ネタが見つかりません。');
     }
 
-    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const data = await readJsonText(DATA_FILE);
     const artworks = JSON.parse(data);
 
     const artwork = artworks.find(
@@ -1002,11 +1143,7 @@ const addRelatedWorkToArtwork = async (artworkId, relatedWorkId) => {
 
     artwork.relatedWorkIds.push(relatedWorkId);
 
-    await fs.writeFile(
-        DATA_FILE,
-        JSON.stringify(artworks, null, 2),
-        'utf8'
-    );
+    await saveJsonFile(DATA_FILE, artworks);
 
     return {
         added: true,
@@ -1023,7 +1160,7 @@ const addCharacterToArtwork = async (artworkId, characterId) => {
         throw new Error('キャラクターが見つかりません。');
     }
 
-    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const data = await readJsonText(DATA_FILE);
     const artworks = JSON.parse(data);
 
     const artwork = artworks.find(
@@ -1046,11 +1183,7 @@ const addCharacterToArtwork = async (artworkId, characterId) => {
 
     artwork.characterIds.push(characterId);
 
-    await fs.writeFile(
-        DATA_FILE,
-        JSON.stringify(artworks, null, 2),
-        'utf8'
-    );
+    await saveJsonFile(DATA_FILE, artworks);
 
     return {
         added: true,
@@ -1125,7 +1258,7 @@ const getArtworksByRelatedWork = async (relatedWorkId) => {
         throw new Error('元ネタが見つかりません。');
     }
 
-    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const data = await readJsonText(DATA_FILE);
     const artworks = JSON.parse(data);
 
     return artworks.filter(artwork =>
@@ -1141,7 +1274,7 @@ const getArtworksByCharacter = async (characterId) => {
         throw new Error('キャラクターが見つかりません。');
     }
 
-    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const data = await readJsonText(DATA_FILE);
     const artworks = JSON.parse(data);
 
     return artworks.filter(artwork =>
@@ -1151,7 +1284,7 @@ const getArtworksByCharacter = async (characterId) => {
 
 // 作品に関連付けられた元ネタを取得する
 const getRelatedWorksByArtwork = async (artworkId) => {
-    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const data = await readJsonText(DATA_FILE);
     const artworks = JSON.parse(data);
 
     const artwork = artworks.find(
@@ -1257,7 +1390,7 @@ const checkRelatedWorkUsage = async (relatedWorkId) => {
         throw new Error('元ネタが見つかりません。');
     }
 
-    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const data = await readJsonText(DATA_FILE);
     const artworks = JSON.parse(data);
 
     const relatedArtworks = artworks.filter(artwork =>
@@ -1286,7 +1419,7 @@ const checkCharacterUsage = async (characterId) => {
         throw new Error('キャラクターが見つかりません。');
     }
 
-    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const data = await readJsonText(DATA_FILE);
     const artworks = JSON.parse(data);
 
     const relatedArtworks = artworks.filter(artwork =>
@@ -1716,7 +1849,7 @@ const executeCharacterDelete = async (character) => {
 // 作品一覧を読み込む（ファイルがなければ空として扱う）
 const loadArtworks = async () => {
     try {
-        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const data = await readJsonText(DATA_FILE);
         return JSON.parse(data);
     } catch (error) {
         if (error.code === 'ENOENT') {
@@ -2100,7 +2233,7 @@ const deleteCharacter = async (characterId) => {
 
 // 作品と元ネタの関連付けを解除する
 const removeRelatedWorkFromArtwork = async (artworkId, relatedWorkId) => {
-    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const data = await readJsonText(DATA_FILE);
     const artworks = JSON.parse(data);
 
     const artwork = artworks.find(
@@ -2131,11 +2264,7 @@ const removeRelatedWorkFromArtwork = async (artworkId, relatedWorkId) => {
 
     artwork.relatedWorkIds.splice(index, 1);
 
-    await fs.writeFile(
-        DATA_FILE,
-        JSON.stringify(artworks, null, 2),
-        'utf8'
-    );
+    await saveJsonFile(DATA_FILE, artworks);
 
     return {
         removed: true,
@@ -2146,7 +2275,7 @@ const removeRelatedWorkFromArtwork = async (artworkId, relatedWorkId) => {
 
 // 作品とキャラクターの関連付けを解除する
 const removeCharacterFromArtwork = async (artworkId, characterId) => {
-    const data = await fs.readFile(DATA_FILE, 'utf8');
+    const data = await readJsonText(DATA_FILE);
     const artworks = JSON.parse(data);
 
     const artwork = artworks.find(
@@ -2177,11 +2306,7 @@ const removeCharacterFromArtwork = async (artworkId, characterId) => {
 
     artwork.characterIds.splice(index, 1);
 
-    await fs.writeFile(
-        DATA_FILE,
-        JSON.stringify(artworks, null, 2),
-        'utf8'
-    );
+    await saveJsonFile(DATA_FILE, artworks);
 
     return {
         removed: true,
@@ -2193,7 +2318,7 @@ const removeCharacterFromArtwork = async (artworkId, characterId) => {
 // 作者一覧を取得する
 const getAuthors = async () => {
     try {
-        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const data = await readJsonText(DATA_FILE);
         const artworks = JSON.parse(data);
 
         // 作者プルダウンの選択肢として不正な値（空文字・空白のみ・
@@ -3048,7 +3173,7 @@ const pendingArtworkTagResults = new Map();
 // お気に入り一覧を読み込む（ファイルがなければ空として扱う）
 const loadFavorites = async () => {
     try {
-        const data = await fs.readFile(FAVORITES_FILE, 'utf8');
+        const data = await readJsonText(FAVORITES_FILE);
         return JSON.parse(data);
     } catch (error) {
         if (error.code === 'ENOENT') {
@@ -3064,17 +3189,13 @@ const saveFavorites = async (favorites) => {
         recursive: true
     });
 
-    await fs.writeFile(
-        FAVORITES_FILE,
-        JSON.stringify(favorites, null, 2),
-        'utf8'
-    );
+    await saveJsonFile(FAVORITES_FILE, favorites);
 };
 
 // コメント一覧を読み込む（ファイルがなければ空として扱う）
 const loadComments = async () => {
     try {
-        const data = await fs.readFile(COMMENTS_FILE, 'utf8');
+        const data = await readJsonText(COMMENTS_FILE);
         return JSON.parse(data);
     } catch (error) {
         if (error.code === 'ENOENT') {
@@ -3090,11 +3211,7 @@ const saveComments = async (comments) => {
         recursive: true
     });
 
-    await fs.writeFile(
-        COMMENTS_FILE,
-        JSON.stringify(comments, null, 2),
-        'utf8'
-    );
+    await saveJsonFile(COMMENTS_FILE, comments);
 };
 
 // 作品詳細の操作ボタン行を作る
@@ -3543,7 +3660,12 @@ const client = new Client({
 });
 
 // 起動時
-client.once('clientReady', () => {
+client.once('clientReady', async () => {
+    // 起動時に現在のデータをバックアップしておく
+    const made = await backupAllDataFiles();
+    if (made.length > 0) {
+        console.log(`データのバックアップを作成しました（${made.length}件）`);
+    }
     console.log('================================');
     console.log(' ART MEMORY BOT');
     console.log(` ログイン成功！: ${client.user.tag}`);
@@ -7007,7 +7129,7 @@ if (
         const artworkName = nameMatches[0][1].trim();
         const relatedWorkName = nameMatches[1][1].trim();
 
-        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const data = await readJsonText(DATA_FILE);
         const artworks = JSON.parse(data);
 
         const artworkMatches = artworks.filter(
@@ -7098,7 +7220,7 @@ if (
         const artworkName = nameMatches[0][1].trim();
         const relatedWorkName = nameMatches[1][1].trim();
 
-        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const data = await readJsonText(DATA_FILE);
         const artworks = JSON.parse(data);
 
         const artworkMatches = artworks.filter(
@@ -7235,6 +7357,29 @@ if (
     return;
 }
 
+
+// バックアップを今すぐ作る
+if (
+    commandText.includes('バックアップして') ||
+    commandText.includes('バックアップを作って')
+) {
+    try {
+        const made = await backupAllDataFiles();
+        await message.reply(
+            'バックアップを作成しました！💾\n\n' +
+            `対象ファイル：${made.length}件\n` +
+            '保存場所は data/backups フォルダです。\n' +
+            '各ファイルとも最新10世代まで残りますよ。'
+        );
+    } catch (error) {
+        console.error(error);
+        await message.reply(
+            'ごめんなさい、バックアップに失敗しました……。' +
+            'ターミナルのエラーを確認してくださいね。');
+    }
+    return;
+}
+
 // アーカイブ概要を表示
 if (
     commandText.includes('アーカイブ情報') ||
@@ -7243,14 +7388,14 @@ if (
 ) {
     try {
         // 作品データを読み込む
-        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const data = await readJsonText(DATA_FILE);
         const artworks = JSON.parse(data);
 
         // コメントデータを読み込む
         let comments = [];
 
         try {
-            const commentData = await fs.readFile(COMMENTS_FILE, 'utf8');
+            const commentData = await readJsonText(COMMENTS_FILE);
             comments = JSON.parse(commentData);
         } catch (error) {
             if (error.code !== 'ENOENT') {
@@ -7295,7 +7440,7 @@ if (
     commandText.includes('登録作者一覧')
 ) {
     try {
-        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const data = await readJsonText(DATA_FILE);
         const artworks = JSON.parse(data);
 
         if (artworks.length === 0) {
@@ -7344,7 +7489,7 @@ if (
     commandText.includes('登録作品一覧')
 ) {
         try {
-            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const data = await readJsonText(DATA_FILE);
             const artworks = JSON.parse(data);
 
             if (artworks.length === 0) {
@@ -7438,7 +7583,7 @@ if (
             }
 
             // 保存データを読み込む
-            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const data = await readJsonText(DATA_FILE);
             const artworks = JSON.parse(data);
 
             // 作者名で検索（部分一致・大文字小文字を区別しない）
@@ -7480,7 +7625,7 @@ if (
         /作者を.+に(?:変更|変えて|して)/.test(commandText)
     ) {
         try {
-            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const data = await readJsonText(DATA_FILE);
             const artworks = JSON.parse(data);
 
             // 志乃への呼びかけや記号を取り除く
@@ -7540,11 +7685,7 @@ if (
                 const oldAuthor = artwork.author;
                 artwork.author = newAuthor;
 
-                await fs.writeFile(
-                    DATA_FILE,
-                    JSON.stringify(artworks, null, 2),
-                    'utf8'
-                );
+                await saveJsonFile(DATA_FILE, artworks);
 
                 await message.reply(
                     `作者を変更しました！\n\n` +
@@ -7587,7 +7728,7 @@ if (
         commandText.includes('名前を変えて')
     ) {
         try {
-            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const data = await readJsonText(DATA_FILE);
             const artworks = JSON.parse(data);
 
             const keyword = extractArtworkKeyword(commandText) ||
@@ -7638,7 +7779,7 @@ if (
     commandText.includes('紹介文を変更')
 ) {
     try {
-        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const data = await readJsonText(DATA_FILE);
         const artworks = JSON.parse(data);
 
         // 対象の作品のタイトルを取り出す
@@ -7703,7 +7844,7 @@ if (
 ) {
     try {
         // 保存データを読み込む
-        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const data = await readJsonText(DATA_FILE);
         const artworks = JSON.parse(data);
 
         // 番号指定があるか確認
@@ -7848,7 +7989,7 @@ const keyword = extractArtworkKeyword(commandText) ||
             }
 
             // 作品データを読み込む
-            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const data = await readJsonText(DATA_FILE);
             const artworks = JSON.parse(data);
 
             const artwork = artworks[number - 1];
@@ -7862,7 +8003,7 @@ const keyword = extractArtworkKeyword(commandText) ||
             let favorites = [];
 
             try {
-                const favoriteData = await fs.readFile(FAVORITES_FILE, 'utf8');
+                const favoriteData = await readJsonText(FAVORITES_FILE);
                 favorites = JSON.parse(favoriteData);
             } catch (error) {
                 if (error.code !== 'ENOENT') throw error;
@@ -7884,11 +8025,7 @@ const keyword = extractArtworkKeyword(commandText) ||
                 artworkId: artwork.id
             });
 
-            await fs.writeFile(
-                FAVORITES_FILE,
-                JSON.stringify(favorites, null, 2),
-                'utf8'
-            );
+            await saveJsonFile(FAVORITES_FILE, favorites);
 
             await message.reply(
                 `⭐ **お気に入り登録しました！**\n\n` +
@@ -7912,7 +8049,7 @@ const keyword = extractArtworkKeyword(commandText) ||
             let favorites = [];
 
             try {
-                const favoriteData = await fs.readFile(FAVORITES_FILE, 'utf8');
+                const favoriteData = await readJsonText(FAVORITES_FILE);
                 favorites = JSON.parse(favoriteData);
             } catch (error) {
                 if (error.code !== 'ENOENT') throw error;
@@ -7929,7 +8066,7 @@ const keyword = extractArtworkKeyword(commandText) ||
             }
 
             // 作品データを読み込む
-            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const data = await readJsonText(DATA_FILE);
             const artworks = JSON.parse(data);
 
             // お気に入り作品を探す
@@ -7989,7 +8126,7 @@ if (message.content.startsWith('!unfavorite')) {
             return;
         }
 
-        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const data = await readJsonText(DATA_FILE);
         const artworks = JSON.parse(data);
 
         const artwork = artworks[number - 1];
@@ -7999,7 +8136,7 @@ if (message.content.startsWith('!unfavorite')) {
             return;
         }
 
-        const favoriteData = await fs.readFile(FAVORITES_FILE, 'utf8');
+        const favoriteData = await readJsonText(FAVORITES_FILE);
         let favorites = JSON.parse(favoriteData);
 
         const favoriteIndex = favorites.findIndex(item =>
@@ -8014,11 +8151,7 @@ if (message.content.startsWith('!unfavorite')) {
 
         favorites.splice(favoriteIndex, 1);
 
-        await fs.writeFile(
-            FAVORITES_FILE,
-            JSON.stringify(favorites, null, 2),
-            'utf8'
-        );
+        await saveJsonFile(FAVORITES_FILE, favorites);
 
         await message.reply(
             `🗑️ **お気に入り解除完了！**\n\n` +
@@ -8048,7 +8181,7 @@ if (message.content.startsWith('!comment ')) {
             return;
         }
 
-        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const data = await readJsonText(DATA_FILE);
         const artworks = JSON.parse(data);
         const artwork = artworks[number - 1];
 
@@ -8057,7 +8190,7 @@ if (message.content.startsWith('!comment ')) {
             return;
         }
 
-        const commentData = await fs.readFile(COMMENTS_FILE, 'utf8');
+        const commentData = await readJsonText(COMMENTS_FILE);
         const comments = JSON.parse(commentData);
 
         comments.push({
@@ -8069,11 +8202,7 @@ if (message.content.startsWith('!comment ')) {
             createdAt: new Date().toISOString()
         });
 
-        await fs.writeFile(
-            COMMENTS_FILE,
-            JSON.stringify(comments, null, 2),
-            'utf8'
-        );
+        await saveJsonFile(COMMENTS_FILE, comments);
 
         await message.reply(
             `💬 **コメントを保存しました！**\n\n` +
@@ -8102,7 +8231,7 @@ if (message.content.startsWith('!comment ')) {
         }
 
         try {
-            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const data = await readJsonText(DATA_FILE);
             const artworks = JSON.parse(data);
 
             const artwork = artworks.find(
@@ -8118,11 +8247,7 @@ if (message.content.startsWith('!comment ')) {
             const oldAuthor = artwork.author;
             artwork.author = newAuthor;
 
-            await fs.writeFile(
-                DATA_FILE,
-                JSON.stringify(artworks, null, 2),
-                'utf8'
-            );
+            await saveJsonFile(DATA_FILE, artworks);
 
             authorEdits.delete(userId);
 
@@ -8158,7 +8283,7 @@ if (message.content.startsWith('!comment ')) {
         }
 
         try {
-            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const data = await readJsonText(DATA_FILE);
             const artworks = JSON.parse(data);
 
             const artwork = artworks.find(
@@ -8174,11 +8299,7 @@ if (message.content.startsWith('!comment ')) {
             const oldTitle = artwork.title;
             artwork.title = newTitle;
 
-            await fs.writeFile(
-                DATA_FILE,
-                JSON.stringify(artworks, null, 2),
-                'utf8'
-            );
+            await saveJsonFile(DATA_FILE, artworks);
 
             titleEdits.delete(userId);
 
@@ -8209,7 +8330,7 @@ if (message.content.startsWith('!comment ')) {
         }
 
         try {
-            const data = await fs.readFile(DATA_FILE, 'utf8');
+            const data = await readJsonText(DATA_FILE);
             const artworks = JSON.parse(data);
 
             const artwork = artworks.find(
@@ -8224,11 +8345,7 @@ if (message.content.startsWith('!comment ')) {
 
             artwork.description = newDescription;
 
-            await fs.writeFile(
-                DATA_FILE,
-                JSON.stringify(artworks, null, 2),
-                'utf8'
-            );
+            await saveJsonFile(DATA_FILE, artworks);
 
             descriptionEdits.delete(userId);
 
@@ -8273,7 +8390,22 @@ if (message.content.startsWith('!comment ')) {
 
 };
 
-client.on('messageCreate', handleMessage);
+client.on('messageCreate', (message) => {
+    enqueueOperation(async () => {
+        try {
+            await handleMessage(message);
+        } catch (error) {
+            console.error('メッセージ処理でエラーが発生しました:', error);
+            if (error && error.rawError) {
+                console.error(JSON.stringify(error.rawError, null, 2));
+            }
+            await message.reply(
+                'ごめんなさい、うまく処理できませんでした……。' +
+                'もう一度試してみてくださいね。'
+            ).catch(() => {});
+        }
+    });
+});
 
 // 作品を保存する共通処理
 const saveArtwork = async (registration, author, user) => {
@@ -8281,7 +8413,7 @@ const saveArtwork = async (registration, author, user) => {
     let artworks = [];
 
     try {
-        const data = await fs.readFile(DATA_FILE, 'utf8');
+        const data = await readJsonText(DATA_FILE);
         artworks = JSON.parse(data);
     } catch (error) {
         if (error.code !== 'ENOENT') {
@@ -8311,11 +8443,7 @@ const saveArtwork = async (registration, author, user) => {
 
     await fs.mkdir(path.dirname(DATA_FILE), { recursive: true });
 
-    await fs.writeFile(
-        DATA_FILE,
-        JSON.stringify(artworks, null, 2),
-        'utf8'
-    );
+    await saveJsonFile(DATA_FILE, artworks);
 
     cancelRegistration(user.id);
 
@@ -8631,7 +8759,7 @@ const runMgmtCommand = async (interaction, content) => {
 
 
 // メニュー・登録フロー・作者選択のインタラクション処理
-client.on('interactionCreate', async (interaction) => {
+const handleInteraction = async (interaction) => {
     // 管理メニュー（直感的UI改善・第5段階）
     if (interaction.customId.startsWith('mgmt_')) {
         try {
@@ -10055,11 +10183,7 @@ client.on('interactionCreate', async (interaction) => {
 
                 freshArtwork.description = description;
 
-                await fs.writeFile(
-                    DATA_FILE,
-                    JSON.stringify(freshArtworks, null, 2),
-                    'utf8'
-                );
+                await saveJsonFile(DATA_FILE, freshArtworks);
 
                 if (fromMessage) {
                     await interaction.editReply(
@@ -10467,8 +10591,38 @@ client.on('interactionCreate', async (interaction) => {
             components: [regCancelRow(registration)]
         });
     }
-});
+};
 
+client.on('interactionCreate', (interaction) => {
+    enqueueOperation(async () => {
+        try {
+            await handleInteraction(interaction);
+        } catch (error) {
+            console.error('ボタン・プルダウン処理でエラーが発生しました:', error);
+            if (error && error.rawError) {
+                console.error(JSON.stringify(error.rawError, null, 2));
+            }
+            const notice =
+                'ごめんなさい、うまく処理できませんでした……。' +
+                'もう一度試してみてくださいね。';
+            try {
+                if (interaction.deferred || interaction.replied) {
+                    await interaction.followUp({
+                        content: notice,
+                        flags: MessageFlags.Ephemeral
+                    });
+                } else {
+                    await interaction.reply({
+                        content: notice,
+                        flags: MessageFlags.Ephemeral
+                    });
+                }
+            } catch {
+                // 応答できない場合はログのみ
+            }
+        }
+    });
+});
 
 // Discordにログイン
 client.login(process.env.DISCORD_TOKEN);

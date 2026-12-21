@@ -1,13 +1,23 @@
-// ===== データアクセス層（Supabase移行・第1段階） =====
-// 現在の実装はJSONファイル方式。将来Supabase実装に差し替えられるよう、
+// ===== データアクセス層（Supabase移行・第3段階） =====
 // データファイルの場所と読み書き（バックアップ・復旧・安全な保存）を
-// このファイルに集約した。呼び出し側（index.js）の挙動は従来と同一。
+// このファイルに集約している。呼び出し側（index.js）の挙動は従来と同一。
 //
-// 切り替えは環境変数 DATA_BACKEND で行う予定:
-//   DATA_BACKEND=json     … 現在のJSON方式（既定）
-//   DATA_BACKEND=supabase … 第3段階以降で実装予定。
-//                           未実装の間は警告を出してJSON方式で動く
+// 切り替えは環境変数 DATA_BACKEND で行う:
+//   DATA_BACKEND=json     … JSON方式（既定。読み書きともJSON）
+//   DATA_BACKEND=supabase … 読み取りだけSupabaseから行う（第3段階）。
+//                           書き込みはまだJSONのまま。
+//                           接続失敗・設定不足のときは警告を出して
+//                           JSON方式にフォールバックする
 //                           （設定ミスでデータが読めなくなる事故を防ぐため）
+//
+// 第3段階の注意:
+//   書き込み（登録・編集・お気に入り等）はJSONにだけ保存されるため、
+//   書き込みが起きた後は、そのセッションの読み取りもJSONに戻す
+//   （Supabase側の古い内容で上書き表示しないため）。
+//   Botを再起動して再びSupabase読み取りにする前に、
+//   scripts/migrate-to-supabase.js --apply を再実行して
+//   JSONの最新内容をSupabaseへ反映すること。
+//   書き込み自体のSupabase化は第4段階で行う。
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -186,14 +196,257 @@ const createJsonDataStore = (baseDir) => {
     };
 };
 
-const createDataStore = (baseDir) => {
-    const backend = (process.env.DATA_BACKEND || 'json').toLowerCase();
-    if (backend !== 'json') {
-        console.warn(
-            `DATA_BACKEND=${backend} はまだ未対応のため、` +
-            'JSON方式で起動します。');
-    }
-    return createJsonDataStore(baseDir);
+// ===== Supabase読み取り（第3段階） =====
+
+// SUPABASE_URL は https://〇〇.supabase.co の形が正しい。
+// ダッシュボードの Data API のURL（末尾に /rest/v1 が付いた形）を
+// そのまま貼ってしまうとリクエスト先が二重になって HTTP 404 になるため、
+// 末尾の /rest/v1 や / を取り除いてから使う（移行スクリプトと同じ処理）。
+const normalizeSupabaseUrl = (rawUrl) => {
+    let url = (rawUrl || '').trim().replace(/\/+$/, '');
+    url = url.replace(/\/(rest|auth|storage)\/v1(\/.*)?$/, '');
+    return url.replace(/\/+$/, '');
 };
 
-module.exports = { createDataStore, createJsonDataStore };
+// テーブル名と並び順。作品は seq（作品番号）順に読む。
+const SUPABASE_TABLES = [
+    ['artworks', 'seq.asc'],
+    ['related_works', 'created_at.asc'],
+    ['characters', 'created_at.asc'],
+    ['tags', 'created_at.asc'],
+    ['artwork_related_works', 'artwork_id.asc'],
+    ['artwork_characters', 'artwork_id.asc'],
+    ['artwork_tags', 'artwork_id.asc'],
+    ['character_related_works', 'character_id.asc'],
+    ['favorites', 'created_at.asc'],
+    ['comments', 'created_at.asc']
+];
+
+// Supabaseの全テーブルを読み、従来のJSONと同じ形の配列に組み立てる。
+// 画像表示は従来通りローカル添付のため、imageFile は手元の
+// artworks.json から作品IDで補う（Supabase側には image_path しか無い）。
+const buildSnapshot = (tables, localArtworks) => {
+    const localImageFileById = new Map(
+        (Array.isArray(localArtworks) ? localArtworks : [])
+            .filter(item => item && item.id && item.imageFile)
+            .map(item => [item.id, item.imageFile]));
+
+    const groupIds = (rows, keyField, valueField) => {
+        const map = new Map();
+        for (const row of rows || []) {
+            const list = map.get(row[keyField]) || [];
+            list.push(row[valueField]);
+            map.set(row[keyField], list);
+        }
+        return map;
+    };
+    const relatedByArtwork = groupIds(
+        tables.artwork_related_works, 'artwork_id', 'related_work_id');
+    const charactersByArtwork = groupIds(
+        tables.artwork_characters, 'artwork_id', 'character_id');
+    const tagsByArtwork = groupIds(
+        tables.artwork_tags, 'artwork_id', 'tag_id');
+    const relatedByCharacter = groupIds(
+        tables.character_related_works, 'character_id', 'related_work_id');
+
+    const artworks = (tables.artworks || []).map(row => {
+        const artwork = {
+            id: row.id,
+            title: row.title,
+            author: row.author,
+            createdAt: row.created_at,
+            imageFile: localImageFileById.get(row.id) || null,
+            relatedWorkIds: relatedByArtwork.get(row.id) || [],
+            characterIds: charactersByArtwork.get(row.id) || [],
+            tagIds: tagsByArtwork.get(row.id) || []
+        };
+        if (row.registered_by) artwork.registeredBy = row.registered_by;
+        if (row.registered_by_id) {
+            artwork.registeredById = row.registered_by_id;
+        }
+        if (row.description) artwork.description = row.description;
+        return artwork;
+    });
+
+    const relatedWorks = (tables.related_works || []).map(row => ({
+        id: row.id,
+        name: row.name,
+        aliases: row.aliases || [],
+        createdAt: row.created_at
+    }));
+
+    const characters = (tables.characters || []).map(row => ({
+        id: row.id,
+        name: row.name,
+        aliases: row.aliases || [],
+        relatedWorkIds: relatedByCharacter.get(row.id) || [],
+        createdAt: row.created_at
+    }));
+
+    const tags = (tables.tags || []).map(row => ({
+        id: row.id,
+        name: row.name,
+        createdAt: row.created_at
+    }));
+
+    const favorites = (tables.favorites || []).map(row => ({
+        userId: row.user_id,
+        artworkId: row.artwork_id
+    }));
+
+    const comments = (tables.comments || []).map(row => {
+        const comment = {
+            id: row.id,
+            artworkId: row.artwork_id,
+            userId: row.user_id,
+            comment: row.body,
+            createdAt: row.created_at
+        };
+        if (row.user_name) comment.userName = row.user_name;
+        return comment;
+    });
+
+    return { artworks, relatedWorks, characters, tags, favorites, comments };
+};
+
+const createDataStore = (baseDir, options = {}) => {
+    const env = options.env || process.env;
+    const fetchImpl = options.fetchImpl || fetch;
+    const jsonStore = createJsonDataStore(baseDir);
+    const backend = (env.DATA_BACKEND || 'json').toLowerCase();
+
+    if (backend !== 'supabase') {
+        if (backend !== 'json') {
+            console.warn(
+                `DATA_BACKEND=${backend} は未対応のため、` +
+                'JSON方式で起動します。');
+        }
+        return jsonStore;
+    }
+
+    const url = normalizeSupabaseUrl(env.SUPABASE_URL || '');
+    const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY || '';
+    if (!/^https:\/\//.test(url) || !serviceRoleKey) {
+        console.warn(
+            'DATA_BACKEND=supabase ですが、.env の SUPABASE_URL / ' +
+            'SUPABASE_SERVICE_ROLE_KEY が不足しているため、' +
+            'JSON方式で起動します。' +
+            'SUPABASE_URL は https://〇〇.supabase.co の形にしてください。');
+        return jsonStore;
+    }
+
+    console.log(
+        'データ読み取り: Supabase（第3段階。書き込みはJSONのままです）');
+
+    // ファイルパス → スナップショットのキー
+    const fileToKey = new Map([
+        [jsonStore.DATA_FILE, 'artworks'],
+        [jsonStore.RELATED_WORKS_FILE, 'relatedWorks'],
+        [jsonStore.CHARACTERS_FILE, 'characters'],
+        [jsonStore.TAGS_FILE, 'tags'],
+        [jsonStore.FAVORITES_FILE, 'favorites'],
+        [jsonStore.COMMENTS_FILE, 'comments']
+    ]);
+
+    // 接続失敗時はこのセッション中ずっとJSON読みに戻す
+    // （読み取り元が途中で切り替わって内容が食い違うのを防ぐ）
+    let fallbackToJson = false;
+    // 書き込み後はJSONが最新になるため、読み取りもJSONに戻す
+    let wroteToJson = false;
+    // 短時間の連続読み込みで何度も全テーブルを引かないための控え
+    let snapshotCache = null;
+    let snapshotCacheAt = 0;
+    const SNAPSHOT_TTL_MS = 3000;
+
+    const fetchTable = async (table, order) => {
+        const rows = [];
+        const pageSize = 1000;
+        for (let offset = 0; ; offset += pageSize) {
+            const response = await fetchImpl(
+                `${url}/rest/v1/${table}?select=*` +
+                `&order=${encodeURIComponent(order)}` +
+                `&limit=${pageSize}&offset=${offset}`,
+                {
+                    headers: {
+                        apikey: serviceRoleKey,
+                        Authorization: `Bearer ${serviceRoleKey}`
+                    }
+                });
+            const text = await response.text();
+            if (!response.ok) {
+                throw new Error(
+                    `SupabaseへのGET /rest/v1/${table} が失敗しました` +
+                    `（HTTP ${response.status}）: ${text.slice(0, 300)}`);
+            }
+            const page = JSON.parse(text);
+            rows.push(...page);
+            if (page.length < pageSize) return rows;
+        }
+    };
+
+    const loadSnapshot = async () => {
+        if (snapshotCache &&
+            Date.now() - snapshotCacheAt < SNAPSHOT_TTL_MS) {
+            return snapshotCache;
+        }
+        const entries = await Promise.all(
+            SUPABASE_TABLES.map(async ([table, order]) =>
+                [table, await fetchTable(table, order)]));
+        const tables = Object.fromEntries(entries);
+        // imageFile補完用に手元のJSON作品一覧を読む（無ければ空）
+        let localArtworks = [];
+        try {
+            localArtworks = JSON.parse(
+                await jsonStore.readJsonText(jsonStore.DATA_FILE));
+        } catch {
+            localArtworks = [];
+        }
+        snapshotCache = buildSnapshot(tables, localArtworks);
+        snapshotCacheAt = Date.now();
+        return snapshotCache;
+    };
+
+    const readJsonText = async (file) => {
+        const key = fileToKey.get(file);
+        if (!key || fallbackToJson || wroteToJson) {
+            return jsonStore.readJsonText(file);
+        }
+        try {
+            const snapshot = await loadSnapshot();
+            return JSON.stringify(snapshot[key]);
+        } catch (error) {
+            fallbackToJson = true;
+            snapshotCache = null;
+            console.error(
+                'Supabaseから読み取れなかったため、このセッションは' +
+                'JSON方式で読み取ります。Bot再起動で再試行します。' +
+                'Supabaseプロジェクトが一時停止していないか、' +
+                '.env の設定が合っているか確認してください。', error);
+            return jsonStore.readJsonText(file);
+        }
+    };
+
+    const saveJsonFile = async (file, value) => {
+        const result = await jsonStore.saveJsonFile(file, value);
+        if (!wroteToJson) {
+            wroteToJson = true;
+            snapshotCache = null;
+            console.warn(
+                '書き込みがありました。第3段階では書き込みはJSONにだけ' +
+                '保存されるため、このセッションの読み取りはJSONに戻します。' +
+                '再起動してSupabase読み取りに戻す前に、' +
+                'node scripts/migrate-to-supabase.js --apply を' +
+                '再実行してください。');
+        }
+        return result;
+    };
+
+    return { ...jsonStore, readJsonText, saveJsonFile };
+};
+
+module.exports = {
+    createDataStore,
+    createJsonDataStore,
+    normalizeSupabaseUrl,
+    buildSnapshot
+};

@@ -137,3 +137,31 @@ alter table public.comments enable row level security;
 insert into storage.buckets (id, name, public)
 values ('artwork-images', 'artwork-images', false)
 on conflict (id) do nothing;
+
+-- service role（Bot）への権限付与
+-- プロジェクト作成時に「新しいテーブルへのAPIアクセスを自動的に許可する」を
+-- 無効にした場合、テーブルへの権限が自動で付かず、service role でも
+-- permission denied（HTTP 403）になるため、明示的に付与する。
+-- RLSポリシーは作らないので、anon / authenticated からは引き続き触れない。
+-- 何度実行しても安全。
+grant all on table
+    public.artworks,
+    public.related_works,
+    public.characters,
+    public.tags,
+    public.artwork_related_works,
+    public.artwork_characters,
+    public.artwork_tags,
+    public.character_related_works,
+    public.favorites,
+    public.comments
+to service_role;
+
+-- artworks.seq（identity）のシーケンス等
+grant usage, select on all sequences in schema public to service_role;
+
+-- 将来作るテーブル・シーケンスにも自動で付与する
+alter default privileges in schema public
+    grant all on tables to service_role;
+alter default privileges in schema public
+    grant usage, select on sequences to service_role;

@@ -32,6 +32,7 @@ const characterAliasRemoveSelections = new Map();
 const characterDeleteSelections = new Map();
 const characterDeleteConfirmations = new Map();
 const artworkCharacterAddSelections = new Map();
+const artworkCharacterRemoveSelections = new Map();
 
 // 名前の表記揺れを整える
 const normalizeName = (name) => {
@@ -1274,6 +1275,93 @@ const continueArtworkCharacterAdd = async (
     return executeArtworkCharacterAdd(artwork, matches[0]);
 };
 
+// 作品からのキャラクター解除を実行し、結果の表示文を作る
+const executeArtworkCharacterRemove = async (artwork, character) => {
+    const result = await removeCharacterFromArtwork(
+        artwork.id,
+        character.id
+    );
+
+    const works = await getRelatedWorksByCharacter(character.id);
+    const workNames =
+        works.map(work => work.name).join('、') || '未設定';
+
+    if (!result.removed) {
+        return (
+            `作品「${result.artwork.title}」には、` +
+            `キャラクター「${result.character.name}」` +
+            `（元ネタ：${workNames}）は` +
+            '関連付けられていません！'
+        );
+    }
+
+    return (
+        '作品からキャラクターを解除しました！\n\n' +
+        `🎨 作品：${result.artwork.title}\n` +
+        `👤 キャラクター：${result.character.name}\n` +
+        `📚 元ネタ：${workNames}\n\n` +
+        `「しの、キャラクター『${result.character.name}』の` +
+        '関連作品を見せて」で確認できますよ。'
+    );
+};
+
+// 作品が決まった状態でキャラクターを特定し、解除まで進める
+// 同名キャラクターが複数いる場合は候補選択待ちにして案内文を返す
+const continueArtworkCharacterRemove = async (
+    userId,
+    artwork,
+    characterName
+) => {
+    const matches = await findCharacters(characterName);
+
+    if (matches.length === 0) {
+        return (
+            `「${characterName}」というキャラクターは` +
+            '見つかりませんでした……。\n' +
+            '名前や別名を確認してみてくださいね。'
+        );
+    }
+
+    if (matches.length > 1) {
+        const candidates = [];
+
+        for (const [index, character] of matches.entries()) {
+            const works = await getRelatedWorksByCharacter(
+                character.id
+            );
+
+            candidates.push(
+                `${index + 1}. **${character.name}**\n` +
+                `   元ネタ：${works.map(work => work.name).join('、') || '未設定'}\n` +
+                `   別名：${(character.aliases || []).join('、') || 'なし'}`
+            );
+        }
+
+        artworkCharacterRemoveSelections.set(userId, {
+            step: 'character',
+            artwork: {
+                id: artwork.id,
+                title: artwork.title
+            },
+            candidates: matches.map(character => ({
+                id: character.id,
+                name: character.name,
+                aliases: character.aliases || []
+            }))
+        });
+
+        return (
+            `「${characterName}」という名前のキャラクターが` +
+            `複数見つかりました！\n\n${candidates.join('\n\n')}\n\n` +
+            `どのキャラクターを作品「${artwork.title}」から` +
+            '解除しますか？番号で選んでくださいね！\n' +
+            '（やめる場合は「キャンセル」と送ってください）'
+        );
+    }
+
+    return executeArtworkCharacterRemove(artwork, matches[0]);
+};
+
 // 元ネタを削除する
 const deleteRelatedWork = async (relatedWorkId) => {
     const usage = await checkRelatedWorkUsage(relatedWorkId);
@@ -2109,6 +2197,71 @@ return;
         }
     }
 
+    // 作品からのキャラクター解除の候補選択待ち
+    // （同名作品の選択 → 同名キャラクターの選択、の2段階に対応）
+    const artworkCharacterRemoveSelection =
+        artworkCharacterRemoveSelections.get(userId);
+
+    if (artworkCharacterRemoveSelection) {
+        const answer = message.content.trim();
+
+        if (answer === 'キャンセル' || answer === 'やめる') {
+            artworkCharacterRemoveSelections.delete(userId);
+            await message.reply('分かりました！キャンセルしますね。');
+            return;
+        }
+
+        const selectedNumber = parseSelectionNumber(answer);
+
+        if (selectedNumber !== null) {
+            if (
+                selectedNumber < 1 ||
+                selectedNumber >
+                    artworkCharacterRemoveSelection.candidates.length
+            ) {
+                await message.reply(
+                    `候補は1〜${artworkCharacterRemoveSelection.candidates.length}番です。` +
+                    '番号で選んでくださいね！'
+                );
+                return;
+            }
+
+            const selected =
+                artworkCharacterRemoveSelection
+                    .candidates[selectedNumber - 1];
+
+            artworkCharacterRemoveSelections.delete(userId);
+
+            try {
+                if (
+                    artworkCharacterRemoveSelection.step === 'artwork'
+                ) {
+                    await message.reply(
+                        await continueArtworkCharacterRemove(
+                            userId,
+                            selected,
+                            artworkCharacterRemoveSelection.characterName
+                        )
+                    );
+                } else {
+                    await message.reply(
+                        await executeArtworkCharacterRemove(
+                            artworkCharacterRemoveSelection.artwork,
+                            selected
+                        )
+                    );
+                }
+            } catch (error) {
+                console.error(error);
+                await message.reply(
+                    '作品からのキャラクター解除に失敗しました……。'
+                );
+            }
+
+            return;
+        }
+    }
+
     // 志乃への呼びかけを認識
     const shinoPattern = /^(琴真\s*志乃|志乃|シノ|しの)(?:さん|ちゃん|様)?[、,\s　!！:：]/;
     let commandText = message.content;
@@ -2376,6 +2529,116 @@ if (
 }
 
 
+// 作品からキャラクターを解除（関連付け解除）
+// 追加・キャラクター削除・別名削除の判定と競合しないよう、
+// それらより先に判定する。キーワード判定は「」の外側だけで行う
+// （作品名・キャラクター名の中の「解除」「外して」等で
+// 誤判定しないため）。「別名」を含む場合は別名削除なので扱わない。
+if (
+    commandTextWithoutQuotedNames.includes('作品') &&
+    (commandTextWithoutQuotedNames.includes('キャラクター') ||
+        commandTextWithoutQuotedNames.includes('キャラ')) &&
+    (commandTextWithoutQuotedNames.includes('解除') ||
+        commandTextWithoutQuotedNames.includes('外して')) &&
+    !commandTextWithoutQuotedNames.includes('別名')
+) {
+    try {
+        // 「作品『○○』」「キャラクター『△△』」の形を優先して取り出し、
+        // 順序が逆（キャラクター→作品）でも読めるようにする。
+        // ラベル付きで取れない場合は「」2つの順（作品→キャラクター）で読む。
+        const artworkLabelMatch = commandText.match(
+            /作品\s*[「『“"](.+?)[」』”"]/
+        );
+        const characterLabelMatch = commandText.match(
+            /(?:キャラクター|キャラ)\s*[「『“"](.+?)[」』”"]/
+        );
+        const nameMatches = [
+            ...commandText.matchAll(/[「『“"](.+?)[」』”"]/g)
+        ];
+
+        let artworkName = null;
+        let characterName = null;
+
+        if (artworkLabelMatch && characterLabelMatch) {
+            artworkName = artworkLabelMatch[1].trim();
+            characterName = characterLabelMatch[1].trim();
+        } else if (nameMatches.length >= 2) {
+            artworkName = nameMatches[0][1].trim();
+            characterName = nameMatches[1][1].trim();
+        }
+
+        if (!artworkName || !characterName) {
+            await message.reply(
+                '作品名とキャラクター名を、それぞれ「」で囲んで' +
+                '教えてくださいね！\n' +
+                '例：「しの、作品『○○』からキャラクター『△△』を' +
+                '解除して」'
+            );
+            return;
+        }
+
+        // 作品は追加時と同じく normalizeName で照合し、
+        // 全角・半角や空白の表記揺れも吸収する。
+        const artworks = await loadArtworks();
+        const normalizedArtworkName = normalizeName(artworkName);
+        const artworkMatches = artworks.filter(
+            item =>
+                normalizeName(item.title || '') ===
+                normalizedArtworkName
+        );
+
+        if (artworkMatches.length === 0) {
+            await message.reply(
+                `「${artworkName}」という作品は` +
+                '見つかりませんでした……。\n' +
+                '作品タイトルを確認してみてくださいね。'
+            );
+            return;
+        }
+
+        if (artworkMatches.length > 1) {
+            const candidates = artworkMatches.map(
+                (artwork, index) =>
+                    `${index + 1}. **${artwork.title}**\n` +
+                    `   作者：${artwork.author || '不明'}`
+            );
+
+            artworkCharacterRemoveSelections.set(userId, {
+                step: 'artwork',
+                characterName: characterName,
+                candidates: artworkMatches.map(artwork => ({
+                    id: artwork.id,
+                    title: artwork.title
+                }))
+            });
+
+            await message.reply(
+                `「${artworkName}」という名前の作品が` +
+                `複数見つかりました！\n\n${candidates.join('\n\n')}\n\n` +
+                'どの作品から解除しますか？番号で選んでくださいね！\n' +
+                '（やめる場合は「キャンセル」と送ってください）'
+            );
+            return;
+        }
+
+        await message.reply(
+            await continueArtworkCharacterRemove(
+                userId,
+                artworkMatches[0],
+                characterName
+            )
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply(
+            '作品からのキャラクター解除に失敗しました……。'
+        );
+    }
+
+    return;
+}
+
 // 作品にキャラクターを追加（関連付け）
 // 「キャラクター『△△』を追加して」はキャラクター登録の判定
 // （キャラクター＋追加して）にも当てはまるため、登録・別名追加など
@@ -2383,7 +2646,7 @@ if (
 // キーワード判定は「」の外側だけで行う（作品名・キャラクター名の中の
 // 「削除」「別名」「追加」等で誤判定しないため）。「別名」を含む場合は
 // 別名追加、「解除」「外して」「削除」「消して」を含む場合は解除系
-// （次回実装）なので、ここでは扱わない。
+// なので、ここでは扱わない。
 if (
     commandTextWithoutQuotedNames.includes('作品') &&
     (commandTextWithoutQuotedNames.includes('キャラクター') ||

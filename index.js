@@ -29,6 +29,8 @@ const characterArtworkSelections = new Map();
 const characterRenameSelections = new Map();
 const characterAliasAddSelections = new Map();
 const characterAliasRemoveSelections = new Map();
+const characterDeleteSelections = new Map();
+const characterDeleteConfirmations = new Map();
 
 // 名前の表記揺れを整える
 const normalizeName = (name) => {
@@ -1116,6 +1118,61 @@ const executeCharacterAliasRemove = async (character, alias) => {
     );
 };
 
+// キャラクター削除の確認文を作る
+const formatCharacterDeleteConfirmation = (character, relatedWorks) => {
+    return (
+        'このキャラクターを削除しますか？\n' +
+        '削除すると元に戻せません！\n\n' +
+        `👤 名前：${character.name}\n` +
+        `📚 元ネタ：${relatedWorks.map(work => work.name).join('、') || '未設定'}\n` +
+        `🔖 別名：${(character.aliases || []).join('、') || 'なし'}\n\n` +
+        '削除する場合は「削除する」と送ってくださいね。\n' +
+        '（やめる場合は「キャンセル」と送ってください）'
+    );
+};
+
+// キャラクター削除の確認待ちをセットし、確認文を返す
+// 作品に関連付けられている場合は確認に進まず、その旨を返す
+const requestCharacterDeleteConfirmation = async (userId, character) => {
+    const usage = await checkCharacterUsage(character.id);
+
+    if (usage.count > 0) {
+        return (
+            `「${character.name}」は作品に関連付けられているため削除できません！\n\n` +
+            `関連作品数：${usage.count}件\n` +
+            '先に作品との関連付けを解除してくださいね。'
+        );
+    }
+
+    const relatedWorks = await getRelatedWorksByCharacter(character.id);
+
+    characterDeleteConfirmations.set(userId, {
+        id: character.id,
+        name: character.name
+    });
+
+    return formatCharacterDeleteConfirmation(character, relatedWorks);
+};
+
+// キャラクター削除を実行し、結果の表示文を作る
+const executeCharacterDelete = async (character) => {
+    const result = await deleteCharacter(character.id);
+
+    if (!result.deleted) {
+        return (
+            `「${character.name}」は作品に関連付けられているため削除できません！\n\n` +
+            `関連作品数：${result.count}件\n` +
+            '先に作品との関連付けを解除してくださいね。'
+        );
+    }
+
+    return (
+        'キャラクターを削除しました！\n\n' +
+        `👤 削除した名前：${result.character.name}\n` +
+        `🆔 登録ID：${result.character.id}`
+    );
+};
+
 // 元ネタを削除する
 const deleteRelatedWork = async (relatedWorkId) => {
     const usage = await checkRelatedWorkUsage(relatedWorkId);
@@ -1789,6 +1846,103 @@ return;
         }
     }
 
+    // キャラクター削除の候補選択待ち
+    const characterDeleteSelection =
+        characterDeleteSelections.get(userId);
+
+    if (characterDeleteSelection) {
+        const answer = message.content.trim();
+
+        if (answer === 'キャンセル' || answer === 'やめる') {
+            characterDeleteSelections.delete(userId);
+            await message.reply('分かりました！キャンセルしますね。');
+            return;
+        }
+
+        const selectedNumber = parseSelectionNumber(answer);
+
+        if (selectedNumber !== null) {
+            if (
+                selectedNumber < 1 ||
+                selectedNumber >
+                    characterDeleteSelection.candidates.length
+            ) {
+                await message.reply(
+                    `候補は1〜${characterDeleteSelection.candidates.length}番です。` +
+                    '番号で選んでくださいね！'
+                );
+                return;
+            }
+
+            const selectedCharacter =
+                characterDeleteSelection
+                    .candidates[selectedNumber - 1];
+
+            characterDeleteSelections.delete(userId);
+
+            try {
+                await message.reply(
+                    await requestCharacterDeleteConfirmation(
+                        userId,
+                        selectedCharacter
+                    )
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply(
+                    'キャラクターの削除に失敗しました……。'
+                );
+            }
+
+            return;
+        }
+    }
+
+    // キャラクター削除の確認待ち
+    const characterDeleteConfirmation =
+        characterDeleteConfirmations.get(userId);
+
+    if (characterDeleteConfirmation) {
+        const answer = message.content.trim();
+
+        if (
+            answer === 'キャンセル' ||
+            answer === 'やめる' ||
+            answer === 'いいえ'
+        ) {
+            characterDeleteConfirmations.delete(userId);
+            await message.reply(
+                '分かりました！削除をキャンセルしますね。'
+            );
+            return;
+        }
+
+        if (answer === '削除する' || answer === 'はい') {
+            characterDeleteConfirmations.delete(userId);
+
+            try {
+                await message.reply(
+                    await executeCharacterDelete(
+                        characterDeleteConfirmation
+                    )
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply(
+                    'キャラクターの削除に失敗しました……。'
+                );
+            }
+
+            return;
+        }
+
+        await message.reply(
+            `「${characterDeleteConfirmation.name}」の削除確認中です。\n` +
+            '削除する場合は「削除する」、やめる場合は「キャンセル」と送ってくださいね！'
+        );
+        return;
+    }
+
     // 志乃への呼びかけを認識
     const shinoPattern = /^(琴真\s*志乃|志乃|シノ|しの)(?:さん|ちゃん|様)?[、,\s　!！:：]/;
     let commandText = message.content;
@@ -2204,6 +2358,88 @@ if (
     } catch (error) {
         console.error(error);
         await message.reply('キャラクターの別名削除に失敗しました……。');
+    }
+
+    return;
+}
+
+// キャラクターそのものを削除
+// 別名削除・元ネタ削除の判定に吸われないよう、別名を含まない場合のみ判定する
+if (
+    (commandText.includes('キャラクター') ||
+        commandText.includes('キャラ')) &&
+    (commandText.includes('削除') ||
+        commandText.includes('消して')) &&
+    !commandText.includes('別名')
+) {
+    try {
+        const nameMatch = commandText.match(
+            /[「『“"](.+?)[」』”"]/
+        );
+
+        if (!nameMatch) {
+            await message.reply(
+                '削除するキャラクター名を「」で囲んで教えてくださいね！\n' +
+                '例：「しの、キャラクター『○○』を削除して」'
+            );
+            return;
+        }
+
+        const characterName = nameMatch[1].trim();
+
+        const matches = await findCharacters(characterName);
+
+        if (matches.length === 0) {
+            await message.reply(
+                `「${characterName}」というキャラクターは見つかりませんでした……。\n` +
+                '名前や別名を確認してみてくださいね。'
+            );
+            return;
+        }
+
+        if (matches.length > 1) {
+            const candidates = [];
+
+            for (const [index, character] of matches.entries()) {
+                const works = await getRelatedWorksByCharacter(
+                    character.id
+                );
+
+                candidates.push(
+                    `${index + 1}. **${character.name}**\n` +
+                    `   元ネタ：${works.map(work => work.name).join('、') || '未設定'}\n` +
+                    `   別名：${(character.aliases || []).join('、') || 'なし'}`
+                );
+            }
+
+            characterDeleteSelections.set(userId, {
+                candidates: matches.map(character => ({
+                    id: character.id,
+                    name: character.name,
+                    aliases: character.aliases || []
+                }))
+            });
+
+            await message.reply(
+                `「${characterName}」という名前のキャラクターが複数見つかりました！\n\n` +
+                `${candidates.join('\n\n')}\n\n` +
+                'どのキャラクターを削除しますか？' +
+                '番号で選んでくださいね！\n' +
+                '（やめる場合は「キャンセル」と送ってください）'
+            );
+            return;
+        }
+
+        await message.reply(
+            await requestCharacterDeleteConfirmation(
+                userId,
+                matches[0]
+            )
+        );
+
+    } catch (error) {
+        console.error(error);
+        await message.reply('キャラクターの削除に失敗しました……。');
     }
 
     return;

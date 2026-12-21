@@ -1957,6 +1957,13 @@ return;
 
     console.log('志乃が認識した命令:', commandText);
 
+    // 「」内の名前部分を除いた命令文。
+    // 名前に「削除」等が含まれていても、依頼表現と誤判定しないための判定用。
+    const commandTextWithoutQuotedNames = commandText.replace(
+        /[「『“"].*?[」』”"]/g,
+        ''
+    );
+
 
 // 作品名を取得する共通処理
 const extractArtworkKeyword = (text) => {
@@ -2284,12 +2291,14 @@ if (
 
 // キャラクターの別名を削除
 // 元ネタ別名削除の判定に吸われないよう、それより先に判定する
+// 名前・別名の中の「削除」等で誤反応しないよう、
+// 「別名」「削除」「消して」は「」の外側だけで判定する
 if (
     (commandText.includes('キャラクター') ||
         commandText.includes('キャラ')) &&
-    commandText.includes('別名') &&
-    (commandText.includes('削除') ||
-        commandText.includes('消して'))
+    commandTextWithoutQuotedNames.includes('別名') &&
+    (commandTextWithoutQuotedNames.includes('削除') ||
+        commandTextWithoutQuotedNames.includes('消して'))
 ) {
     try {
         const nameMatches = [
@@ -2365,12 +2374,14 @@ if (
 
 // キャラクターそのものを削除
 // 別名削除・元ネタ削除の判定に吸われないよう、別名を含まない場合のみ判定する
+// 名前の中の「削除」等で誤反応しないよう、
+// 「削除」「消して」「別名」は「」の外側だけで判定する
 if (
     (commandText.includes('キャラクター') ||
         commandText.includes('キャラ')) &&
-    (commandText.includes('削除') ||
-        commandText.includes('消して')) &&
-    !commandText.includes('別名')
+    (commandTextWithoutQuotedNames.includes('削除') ||
+        commandTextWithoutQuotedNames.includes('消して')) &&
+    !commandTextWithoutQuotedNames.includes('別名')
 ) {
     try {
         const nameMatch = commandText.match(

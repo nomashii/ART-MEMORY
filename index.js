@@ -17,6 +17,7 @@ const CHARACTERS_FILE = path.join(__dirname, 'data', 'characters.json');
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
 const FAVORITES_FILE = path.join(__dirname, 'data', 'favorites.json');
 const COMMENTS_FILE = path.join(__dirname, 'data', 'comments.json');
+const TAGS_FILE = path.join(__dirname, 'data', 'tags.json');
 
 // 登録途中のユーザーを管理
 const registrations = new Map();
@@ -33,6 +34,7 @@ const characterDeleteSelections = new Map();
 const characterDeleteConfirmations = new Map();
 const artworkCharacterAddSelections = new Map();
 const artworkCharacterRemoveSelections = new Map();
+const tagRegistrationConfirmations = new Map();
 
 // 名前の表記揺れを整える
 const normalizeName = (name) => {
@@ -106,6 +108,140 @@ const saveCharacters = async (characters) => {
         JSON.stringify(characters, null, 2),
         'utf8'
     );
+};
+
+// タグ一覧を読み込む（ファイルが無い初回は空一覧）
+const loadTags = async () => {
+    try {
+        const data = await fs.readFile(TAGS_FILE, 'utf8');
+        return JSON.parse(data);
+    } catch (error) {
+        if (error.code === 'ENOENT') {
+            return [];
+        }
+
+        throw error;
+    }
+};
+
+// タグ一覧を保存する
+const saveTags = async (tags) => {
+    await fs.mkdir(path.dirname(TAGS_FILE), {
+        recursive: true
+    });
+
+    await fs.writeFile(
+        TAGS_FILE,
+        JSON.stringify(tags, null, 2),
+        'utf8'
+    );
+};
+
+// タグの表記揺れ比較用に、カタカナをひらがなに寄せる
+const normalizeTagForSimilarity = (name) => {
+    return normalizeName(name).replace(/[ァ-ヶ]/g, (char) =>
+        String.fromCharCode(char.charCodeAt(0) - 0x60)
+    );
+};
+
+// 登録済みのタグを名前から検索する（正規化後の完全一致）
+const findTags = async (name) => {
+    const tags = await loadTags();
+    const normalizedInput = normalizeName(name);
+
+    return tags.filter(tag =>
+        normalizeName(tag.name) === normalizedInput
+    );
+};
+
+// 似たタグを探す（部分一致・カタカナ/ひらがなの揺れ）。
+// タグに別名は持たせないため、登録時の候補提示に使う。
+const findSimilarTags = async (name) => {
+    const tags = await loadTags();
+    const normalizedInput = normalizeTagForSimilarity(name);
+
+    if (!normalizedInput) {
+        return [];
+    }
+
+    return tags.filter(tag => {
+        const normalizedTag = normalizeTagForSimilarity(tag.name);
+
+        if (normalizedTag === normalizedInput) {
+            return false;
+        }
+
+        return normalizedTag.includes(normalizedInput) ||
+            normalizedInput.includes(normalizedTag);
+    });
+};
+
+// タグを部分一致で検索する
+const searchTags = async (name) => {
+    const tags = await loadTags();
+    const normalizedInput = normalizeTagForSimilarity(name);
+
+    if (!normalizedInput) {
+        return [];
+    }
+
+    return tags.filter(tag =>
+        normalizeTagForSimilarity(tag.name).includes(normalizedInput)
+    );
+};
+
+// 新しいタグを登録する
+const createTag = async (name) => {
+    const normalizedName = normalizeName(name);
+
+    if (!normalizedName) {
+        throw new Error('タグ名が空です。');
+    }
+
+    const matches = await findTags(name);
+
+    if (matches.length > 0) {
+        return {
+            created: false,
+            matches: matches
+        };
+    }
+
+    const tags = await loadTags();
+
+    const newTag = {
+        id: randomUUID(),
+        name: name
+            .normalize('NFKC')
+            .trim()
+            .replace(/\s+/g, ' '),
+        createdAt: new Date().toISOString()
+    };
+
+    tags.push(newTag);
+
+    await saveTags(tags);
+
+    return {
+        created: true,
+        tag: newTag
+    };
+};
+
+// タグ一覧を取得する
+const getTagList = async () => {
+    const tags = await loadTags();
+
+    return tags.sort((a, b) =>
+        a.name.localeCompare(b.name, 'ja')
+    );
+};
+
+// タグの登録数を取得する
+const getTagCount = async () => {
+    const tags = await loadTags();
+
+    return tags.length;
 };
 
 // 登録済みの元ネタを名前・別名から検索する
@@ -2132,6 +2268,60 @@ return;
         return;
     }
 
+    // タグ登録の確認待ち（似たタグがある場合）
+    const tagRegistrationConfirmation =
+        tagRegistrationConfirmations.get(userId);
+
+    if (tagRegistrationConfirmation) {
+        const answer = message.content.trim();
+
+        if (
+            answer === 'キャンセル' ||
+            answer === 'やめる' ||
+            answer === 'いいえ'
+        ) {
+            tagRegistrationConfirmations.delete(userId);
+            await message.reply(
+                '分かりました！タグの登録をキャンセルしますね。'
+            );
+            return;
+        }
+
+        if (answer === '登録する' || answer === 'はい') {
+            tagRegistrationConfirmations.delete(userId);
+
+            try {
+                const result = await createTag(
+                    tagRegistrationConfirmation.name
+                );
+
+                if (!result.created) {
+                    await message.reply(
+                        `「${tagRegistrationConfirmation.name}」は既に登録されています！`
+                    );
+                    return;
+                }
+
+                await message.reply(
+                    `タグを登録しました！\n\n` +
+                    `🏷️ 名前：${result.tag.name}\n` +
+                    `🆔 ID：${result.tag.id}`
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply('タグの登録に失敗しました……。');
+            }
+
+            return;
+        }
+
+        await message.reply(
+            `「${tagRegistrationConfirmation.name}」の登録確認中です。\n` +
+            '登録する場合は「登録する」、やめる場合は「キャンセル」と送ってくださいね！'
+        );
+        return;
+    }
+
     // 作品へのキャラクター追加の候補選択待ち
     // （同名作品の選択 → 同名キャラクターの選択、の2段階に対応）
     const artworkCharacterAddSelection =
@@ -2296,6 +2486,163 @@ const extractArtworkKeyword = (text) => {
 
     return null;
 };
+
+// タグを登録
+// キーワード判定は引用符の外側だけで行い、名前内の語で誤判定しない
+if (
+    commandTextWithoutQuotedNames.includes('タグ') &&
+    (commandTextWithoutQuotedNames.includes('登録して') ||
+        commandTextWithoutQuotedNames.includes('追加して'))
+) {
+    try {
+        const nameMatch = commandText.match(
+            /[「『“"](.+?)[」』”"]/
+        );
+
+        if (!nameMatch) {
+            await message.reply(
+                '登録するタグ名を「」で囲んで教えてくださいね！\n' +
+                '例：「しの、タグ『水彩』を登録して」'
+            );
+            return;
+        }
+
+        const name = nameMatch[1].trim();
+
+        if (!name || name.length > 50) {
+            await message.reply(
+                'タグ名は1文字以上、50文字以内でお願いしますね。'
+            );
+            return;
+        }
+
+        const matches = await findTags(name);
+
+        if (matches.length > 0) {
+            await message.reply(
+                `「${matches[0].name}」は既に登録されています！`
+            );
+            return;
+        }
+
+        const similarTags = await findSimilarTags(name);
+
+        if (similarTags.length > 0) {
+            tagRegistrationConfirmations.set(userId, {
+                name: name
+            });
+
+            const candidates = similarTags
+                .slice(0, 10)
+                .map(tag => `・${tag.name}`)
+                .join('\n');
+
+            await message.reply(
+                `似たタグが見つかりました！\n\n${candidates}\n\n` +
+                `「${name}」を新しいタグとして登録しますか？\n` +
+                '登録する場合は「登録する」、やめる場合は「キャンセル」と送ってくださいね！'
+            );
+            return;
+        }
+
+        const result = await createTag(name);
+
+        await message.reply(
+            `タグを登録しました！\n\n` +
+            `🏷️ 名前：${result.tag.name}\n` +
+            `🆔 ID：${result.tag.id}`
+        );
+    } catch (error) {
+        console.error(error);
+        await message.reply('タグの登録に失敗しました……。');
+    }
+
+    return;
+}
+
+// タグ一覧を表示
+if (
+    commandTextWithoutQuotedNames.includes('タグ一覧') ||
+    commandTextWithoutQuotedNames.includes('登録済みタグ')
+) {
+    try {
+        const tags = await getTagList();
+
+        if (tags.length === 0) {
+            await message.reply(
+                'まだタグは登録されていません！\n' +
+                '「しの、タグ『水彩』を登録して」のように登録できますよ。'
+            );
+            return;
+        }
+
+        const displayList = tags
+            .slice(0, 30)
+            .map((tag, index) => `${index + 1}. **${tag.name}**`)
+            .join('\n');
+
+        await message.reply(
+            `🏷️ **登録済みタグ一覧**\n\n${displayList}\n\n` +
+            `登録数：${tags.length}件` +
+            (tags.length > 30
+                ? '\n※先頭30件を表示しています。'
+                : '')
+        );
+    } catch (error) {
+        console.error(error);
+        await message.reply('タグ一覧の取得に失敗しました……。');
+    }
+
+    return;
+}
+
+// タグを検索
+if (
+    commandTextWithoutQuotedNames.includes('タグ') &&
+    (commandTextWithoutQuotedNames.includes('検索') ||
+        commandTextWithoutQuotedNames.includes('探して') ||
+        commandTextWithoutQuotedNames.includes('探す'))
+) {
+    try {
+        const nameMatch = commandText.match(
+            /[「『“"](.+?)[」』”"]/
+        );
+
+        if (!nameMatch) {
+            await message.reply(
+                '検索するタグ名を「」で囲んで教えてくださいね！\n' +
+                '例：「しの、タグ『水彩』を検索して」'
+            );
+            return;
+        }
+
+        const name = nameMatch[1].trim();
+        const matches = await searchTags(name);
+
+        if (matches.length === 0) {
+            await message.reply(
+                `「${name}」に一致するタグは見つかりませんでした……。\n` +
+                '「しの、タグ一覧を見せて」で登録済みのタグを確認できますよ。'
+            );
+            return;
+        }
+
+        const displayList = matches
+            .slice(0, 30)
+            .map(tag => `・${tag.name}`)
+            .join('\n');
+
+        await message.reply(
+            `🔎 「${name}」のタグ検索結果\n\n${displayList}\n\n` +
+            `見つかったタグ：${matches.length}件`
+        );
+    } catch (error) {
+        console.error(error);
+        await message.reply('タグの検索に失敗しました……。');
+    }
+
+    return;
+}
 
 // 元ネタ一覧を表示
 if (

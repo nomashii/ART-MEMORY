@@ -6,7 +6,10 @@ const {
     ActionRowBuilder,
     StringSelectMenuBuilder,
     ButtonBuilder,
-    ButtonStyle
+    ButtonStyle,
+    ModalBuilder,
+    TextInputBuilder,
+    TextInputStyle
 } = require('discord.js');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -266,6 +269,28 @@ const getTagsByArtwork = async (artwork) => {
     return tagIds
         .map(tagId => tags.find(tag => tag.id === tagId))
         .filter(tag => tag);
+};
+
+// 作品に関連付けられた元ネタを取得する
+// relatedWorkIds が無い既存作品データは、元ネタなしとして扱う
+const getArtworkRelatedWorks = async (artwork) => {
+    const relatedWorks = await loadRelatedWorks();
+    const relatedWorkIds = artwork.relatedWorkIds || [];
+
+    return relatedWorkIds
+        .map(id => relatedWorks.find(item => item.id === id))
+        .filter(item => item);
+};
+
+// 作品に関連付けられたキャラクターを取得する
+// characterIds が無い既存作品データは、キャラクターなしとして扱う
+const getArtworkCharacters = async (artwork) => {
+    const characters = await loadCharacters();
+    const characterIds = artwork.characterIds || [];
+
+    return characterIds
+        .map(id => characters.find(item => item.id === id))
+        .filter(item => item);
 };
 
 // 作品にタグを追加する
@@ -2086,7 +2111,7 @@ const getAuthors = async () => {
 };
 
 // 作者選択メニューを作成する
-const createAuthorMenu = (userId, authors) => {
+const createAuthorMenu = (userId, authors, token) => {
     const options = [
         {
             label: '自分',
@@ -2106,7 +2131,7 @@ const createAuthorMenu = (userId, authors) => {
     ];
 
     const menu = new StringSelectMenuBuilder()
-        .setCustomId(`author_select_${userId}`)
+        .setCustomId(token ? `author_select_${userId}_${token}` : `author_select_${userId}`)
         .setPlaceholder('作品の作者を選択してください')
         .addOptions(options);
 
@@ -2203,13 +2228,639 @@ const MENU_CATEGORY_HELP = {
         '・「しの、メニュー」' +
         '（このメニューをもう一度出します）\n\n' +
         '【英語コマンド】\n' +
-        '・`!register` … 作品登録を開始' +
+        '・「しの、登録して」＋画像 … 作品登録を開始' +
         '（「🎨 作品を登録」ボタンでも同じです）\n' +
+        '・`!register` … 作品登録を開始\n' +
         '・`!cancel` … 作品登録をキャンセル\n' +
         '・`!favorite 2` … 2番の作品をお気に入りに追加\n' +
         '・`!favorites` … お気に入り一覧\n' +
         '・`!unfavorite 2` … お気に入りから外す\n' +
         '・`!comment 2 この色使い好き！` … 作品にコメント'
+};
+
+// ===== 作品登録フロー（直感的UI改善・第2段階） =====
+// 画像と一緒に「しの、登録して」、メニューのボタン、!register の
+// どれからでも同じ流れになる。確認画面で「登録する」を押すまでは
+// 画像ファイルも作品データも保存しないので、途中でやめても残らない。
+// 新しい元ネタ・キャラクター・タグも確定時にまとめて作成する。
+const REGISTRATION_TIMEOUT_MS =
+    Number(process.env.ART_MEMORY_REG_TIMEOUT_MS) || 15 * 60 * 1000;
+
+const registrationTypeLabel = (registration) =>
+    registration.type === 'fanart' ? 'ファンアート' : 'オリジナル';
+
+const cancelRegistration = (userId) => {
+    const registration = registrations.get(userId);
+
+    if (registration && registration.timer) {
+        clearTimeout(registration.timer);
+    }
+
+    registrations.delete(userId);
+};
+
+// 制限時間（15分）を過ぎたら登録途中の状態を破棄する
+const touchRegistration = (registration) => {
+    if (registration.timer) {
+        clearTimeout(registration.timer);
+    }
+
+    registration.timer = setTimeout(async () => {
+        if (registrations.get(registration.userId) !== registration) {
+            return;
+        }
+
+        registrations.delete(registration.userId);
+
+        try {
+            if (registration.channel) {
+                await registration.channel.send(
+                    `<@${registration.userId}> 作品登録の制限時間が` +
+                    '過ぎたので、登録を終了しました。\n' +
+                    'もう一度「しの、登録して」から始めてくださいね！'
+                );
+            }
+        } catch (error) {
+            console.error(error);
+        }
+    }, REGISTRATION_TIMEOUT_MS);
+
+    if (registration.timer.unref) {
+        registration.timer.unref();
+    }
+};
+
+const startRegistration = (userId, channel) => {
+    cancelRegistration(userId);
+
+    const registration = {
+        token: randomUUID().slice(0, 8),
+        userId: userId,
+        channel: channel || null,
+        stage: 'image',
+        imageBuffer: null,
+        imageExtension: null,
+        imageFile: null,
+        type: null,
+        relatedWorkId: null,
+        relatedWorkName: null,
+        pendingRelatedWorkName: null,
+        characterIds: [],
+        characterNames: [],
+        pendingCharacterName: null,
+        pendingCharacterForce: false,
+        conflictCharacterId: null,
+        conflictCharacterName: null,
+        title: null,
+        description: '',
+        author: null,
+        authorOptions: [],
+        tagIds: [],
+        tagNames: [],
+        pendingTagName: null,
+        timer: null
+    };
+
+    registrations.set(userId, registration);
+    touchRegistration(registration);
+
+    return registration;
+};
+
+const regButton = (registration, action, label, style) =>
+    new ButtonBuilder()
+        .setCustomId(`reg_${registration.token}_${action}`)
+        .setLabel(label)
+        .setStyle(style);
+
+const regCancelRow = (registration) =>
+    new ActionRowBuilder().addComponents(
+        regButton(
+            registration,
+            'cancel',
+            'キャンセル',
+            ButtonStyle.Secondary
+        )
+    );
+
+const registrationImagePrompt = (registration) => ({
+    content:
+        '作品登録を開始します！🎨\n' +
+        'まず、登録したい画像を添付して送ってください！\n' +
+        '（画像と一緒に「しの、登録して」と送っても大丈夫ですよ）',
+    components: [regCancelRow(registration)]
+});
+
+const registrationTypePrompt = (registration) => ({
+    content:
+        '画像を受け取りました！\n' +
+        'この作品はオリジナルですか？ファンアートですか？',
+    components: [
+        new ActionRowBuilder().addComponents(
+            regButton(
+                registration,
+                'type_original',
+                '🎨 オリジナル',
+                ButtonStyle.Primary
+            ),
+            regButton(
+                registration,
+                'type_fanart',
+                '📚 ファンアート',
+                ButtonStyle.Primary
+            ),
+            regButton(
+                registration,
+                'cancel',
+                'キャンセル',
+                ButtonStyle.Secondary
+            )
+        )
+    ]
+});
+
+// プルダウンは最大25件まで。よく使われている順（直近の作品順）に並べる
+const sortByRecentUse = async (items, getIds) => {
+    const artworks = await loadArtworks();
+    const latestUse = new Map();
+
+    for (const artwork of artworks) {
+        const time = Date.parse(artwork.createdAt) || 0;
+
+        for (const id of getIds(artwork)) {
+            if (time > (latestUse.get(id) || 0)) {
+                latestUse.set(id, time);
+            }
+        }
+    }
+
+    return [...items].sort((a, b) =>
+        (latestUse.get(b.id) || 0) - (latestUse.get(a.id) || 0) ||
+        String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+    );
+};
+
+const truncateOption = (text, max = 100) =>
+    text.length > max ? `${text.slice(0, max - 1)}…` : text;
+
+const registrationRelatedWorkPrompt = async (registration) => {
+    const relatedWorks = await sortByRecentUse(
+        await loadRelatedWorks(),
+        artwork => artwork.relatedWorkIds || []
+    );
+    const shown = relatedWorks.slice(0, 23);
+
+    const menu = new StringSelectMenuBuilder()
+        .setCustomId(`reg_${registration.token}_related`)
+        .setPlaceholder('元ネタを選んでください（スキップもできます）')
+        .addOptions([
+            {
+                label: 'スキップ（元ネタなし）',
+                description: 'あとから関連付けることもできます',
+                value: 'skip'
+            },
+            {
+                label: '新しい元ネタを登録する',
+                description: '名前をチャットで入力します',
+                value: 'new'
+            },
+            ...shown.map(relatedWork => ({
+                label: truncateOption(relatedWork.name),
+                description: '登録済みの元ネタ',
+                value: relatedWork.id
+            }))
+        ]);
+
+    return {
+        content:
+            'ファンアートですね！📚\n' +
+            '元ネタを選んでください。分からなければスキップで大丈夫ですよ。' +
+            (relatedWorks.length > shown.length
+                ? `\n※元ネタが多いため、よく使われている${shown.length}件` +
+                  'を表示しています。'
+                : ''),
+        components: [
+            new ActionRowBuilder().addComponents(menu),
+            regCancelRow(registration)
+        ]
+    };
+};
+
+const registrationCharacterPrompt = async (registration) => {
+    let characters = [];
+
+    if (registration.relatedWorkId) {
+        characters = await sortByRecentUse(
+            await getCharactersByRelatedWork(registration.relatedWorkId),
+            artwork => artwork.characterIds || []
+        );
+    }
+
+    const shown = characters.slice(0, 23);
+
+    const menu = new StringSelectMenuBuilder()
+        .setCustomId(`reg_${registration.token}_characters`)
+        .setPlaceholder('キャラクターを選んでください（複数選択・スキップ可）')
+        .setMinValues(1)
+        .setMaxValues(shown.length + 2)
+        .addOptions([
+            {
+                label: 'スキップ（キャラクターなし）',
+                description: 'あとから追加することもできます',
+                value: 'skip'
+            },
+            {
+                label: '新しいキャラクターを登録する',
+                description: '名前をチャットで入力します',
+                value: 'new'
+            },
+            ...shown.map(character => ({
+                label: truncateOption(character.name),
+                description: truncateOption(
+                    (character.aliases || []).length > 0
+                        ? `別名：${character.aliases.join('、')}`
+                        : '登録済みのキャラクター'
+                ),
+                value: character.id
+            }))
+        ]);
+
+    const workName =
+        registration.relatedWorkName ||
+        registration.pendingRelatedWorkName;
+
+    return {
+        content:
+            (workName
+                ? `元ネタ「${workName}」ですね！\n`
+                : '') +
+            '描かれているキャラクターを選んでください。' +
+            '複数選べますし、スキップでも大丈夫ですよ。' +
+            (characters.length > shown.length
+                ? `\n※キャラクターが多いため、よく使われている` +
+                  `${shown.length}件を表示しています。`
+                : ''),
+        components: [
+            new ActionRowBuilder().addComponents(menu),
+            regCancelRow(registration)
+        ]
+    };
+};
+
+// タイトル・紹介文の入力フォーム（モーダル）
+const registrationTitleModal = (registration) =>
+    new ModalBuilder()
+        .setCustomId(`reg_${registration.token}_titlemodal`)
+        .setTitle('作品のタイトルと紹介文')
+        .addComponents(
+            new ActionRowBuilder().addComponents(
+                new TextInputBuilder()
+                    .setCustomId('title')
+                    .setLabel('タイトル（必須）')
+                    .setStyle(TextInputStyle.Short)
+                    .setMaxLength(100)
+                    .setRequired(true)
+                    .setValue(registration.title || '')
+            ),
+            new ActionRowBuilder().addComponents(
+                new TextInputBuilder()
+                    .setCustomId('description')
+                    .setLabel('紹介文（空欄でもOK）')
+                    .setStyle(TextInputStyle.Paragraph)
+                    .setMaxLength(1000)
+                    .setRequired(false)
+                    .setValue(registration.description || '')
+            )
+        );
+
+const registrationTitlePrompt = (registration) => ({
+    content:
+        '次に、タイトルと紹介文を入力してください！\n' +
+        '下のボタンを押すと入力フォームが開きます。',
+    components: [
+        new ActionRowBuilder().addComponents(
+            regButton(
+                registration,
+                'opentitle',
+                '✏️ タイトル・紹介文を入力する',
+                ButtonStyle.Primary
+            ),
+            regButton(
+                registration,
+                'cancel',
+                'キャンセル',
+                ButtonStyle.Secondary
+            )
+        )
+    ]
+});
+
+const registrationAuthorPrompt = async (registration) => {
+    const authors = await getAuthors();
+    registration.authorOptions = authors.slice(0, 23);
+
+    return {
+        content:
+            `タイトル「${registration.title}」を受け付けました！\n\n` +
+            '次に、この作品の作者を選んでください！',
+        components: [
+            createAuthorMenu(
+                registration.userId,
+                registration.authorOptions,
+                registration.token
+            ),
+            regCancelRow(registration)
+        ]
+    };
+};
+
+const registrationTagPrompt = async (registration) => {
+    const autoTagName = registrationTypeLabel(registration);
+    const tags = (await sortByRecentUse(
+        await loadTags(),
+        artwork => artwork.tagIds || []
+    )).filter(tag =>
+        normalizeName(tag.name) !== normalizeName('オリジナル') &&
+        normalizeName(tag.name) !== normalizeName('ファンアート')
+    );
+    const shown = tags.slice(0, 23);
+
+    const menu = new StringSelectMenuBuilder()
+        .setCustomId(`reg_${registration.token}_tags`)
+        .setPlaceholder('タグを選んでください（複数選択・スキップ可）')
+        .setMinValues(1)
+        .setMaxValues(shown.length + 2)
+        .addOptions([
+            {
+                label: 'スキップ（タグなし）',
+                description: `「${autoTagName}」タグだけ自動で付きます`,
+                value: 'skip'
+            },
+            {
+                label: '新しいタグを登録する',
+                description: '名前をチャットで入力します',
+                value: 'new'
+            },
+            ...shown.map(tag => ({
+                label: truncateOption(tag.name),
+                description: '登録済みのタグ',
+                value: tag.id
+            }))
+        ]);
+
+    return {
+        content:
+            `作者「${registration.author}」ですね！\n` +
+            '最後にタグを選んでください。複数選べますし、' +
+            `スキップでも大丈夫ですよ。\n` +
+            `※「${autoTagName}」タグは自動で付きます。` +
+            (tags.length > shown.length
+                ? `\n※タグが多いため、よく使われている${shown.length}件` +
+                  'を表示しています。'
+                : ''),
+        components: [
+            new ActionRowBuilder().addComponents(menu),
+            regCancelRow(registration)
+        ]
+    };
+};
+
+const registrationSummaryText = (registration) => {
+    const relatedWorkName =
+        registration.relatedWorkName ||
+        registration.pendingRelatedWorkName;
+    const characterNames = [
+        ...registration.characterNames,
+        ...(registration.pendingCharacterName
+            ? [registration.pendingCharacterName]
+            : [])
+    ];
+    const tagNames = [
+        registrationTypeLabel(registration),
+        ...registration.tagNames,
+        ...(registration.pendingTagName
+            ? [registration.pendingTagName]
+            : [])
+    ];
+
+    return (
+        'この内容で登録しますか？🎨\n\n' +
+        `**タイトル：** ${registration.title}\n` +
+        `**種別：** ${registrationTypeLabel(registration)}\n` +
+        `**作者：** ${registration.author}\n` +
+        `📚 **元ネタ：** ${relatedWorkName || 'なし'}\n` +
+        `👤 **キャラクター：** ${characterNames.join('、') || 'なし'}\n` +
+        `🏷️ **タグ：** ${tagNames.join('、')}\n` +
+        `📝 **紹介文：**\n${registration.description || '（なし）'}`
+    );
+};
+
+const registrationConfirmPrompt = (registration) => ({
+    content: registrationSummaryText(registration),
+    components: [
+        new ActionRowBuilder().addComponents(
+            regButton(
+                registration,
+                'confirm',
+                '✅ 登録する',
+                ButtonStyle.Primary
+            ),
+            regButton(
+                registration,
+                'restart',
+                '最初からやり直す',
+                ButtonStyle.Secondary
+            ),
+            regButton(
+                registration,
+                'cancel',
+                'キャンセル',
+                ButtonStyle.Secondary
+            )
+        )
+    ],
+    files: registration.imageBuffer
+        ? [{
+            attachment: registration.imageBuffer,
+            name: `preview${registration.imageExtension}`
+        }]
+        : []
+});
+
+// 確認画面で「登録する」を押したときに初めて保存する。
+// 新しい元ネタ・キャラクター・タグと、種別タグ（自動付与）もここで作る。
+const finalizeRegistration = async (registration, user) => {
+    let relatedWorkId = registration.relatedWorkId;
+    let relatedWorkName = registration.relatedWorkName;
+
+    if (registration.pendingRelatedWorkName) {
+        const result = await createRelatedWork(
+            registration.pendingRelatedWorkName
+        );
+
+        const relatedWork = result.created
+            ? result.relatedWork
+            : result.matches[0];
+
+        relatedWorkId = relatedWork.id;
+        relatedWorkName = relatedWork.name;
+    }
+
+    const characterIds = [...registration.characterIds];
+    const characterNames = [...registration.characterNames];
+
+    if (registration.pendingCharacterName) {
+        const result = await createCharacter(
+            registration.pendingCharacterName,
+            relatedWorkId ? [relatedWorkId] : []
+        );
+
+        if (!result.created) {
+            const error = new Error('character-conflict');
+            error.matches = result.matches;
+            throw error;
+        }
+
+        characterIds.push(result.character.id);
+        characterNames.push(result.character.name);
+    }
+
+    const tagIds = [];
+    const tagNames = [];
+
+    const autoTagResult = await createTag(
+        registrationTypeLabel(registration)
+    );
+    const autoTag = autoTagResult.created
+        ? autoTagResult.tag
+        : autoTagResult.matches[0];
+    tagIds.push(autoTag.id);
+    tagNames.push(autoTag.name);
+
+    for (const tagId of registration.tagIds) {
+        if (!tagIds.includes(tagId)) {
+            tagIds.push(tagId);
+        }
+    }
+    tagNames.push(...registration.tagNames);
+
+    if (registration.pendingTagName) {
+        const result = await createTag(registration.pendingTagName);
+        const tag = result.created ? result.tag : result.matches[0];
+
+        if (!tagIds.includes(tag.id)) {
+            tagIds.push(tag.id);
+            tagNames.push(tag.name);
+        }
+    }
+
+    // 画像ファイルを保存する（ここまではメモリ上にだけあった）
+    await fs.mkdir(UPLOAD_DIR, { recursive: true });
+
+    const fileName =
+        `${randomUUID()}${registration.imageExtension}`;
+
+    await fs.writeFile(
+        path.join(UPLOAD_DIR, fileName),
+        registration.imageBuffer
+    );
+
+    registration.imageFile = fileName;
+    registration.relatedWorkIds = relatedWorkId ? [relatedWorkId] : [];
+    registration.characterIds = characterIds;
+    registration.tagIds = tagIds;
+
+    try {
+        const result = await saveArtwork(
+            registration,
+            registration.author,
+            user
+        );
+
+        return {
+            ...result,
+            relatedWorkName: relatedWorkName,
+            characterNames: characterNames,
+            tagNames: tagNames
+        };
+    } catch (error) {
+        // 作品保存に失敗したら、保存した画像ファイルだけ残らないようにする
+        await fs.unlink(path.join(UPLOAD_DIR, fileName))
+            .catch(() => {});
+        registration.imageFile = null;
+        throw error;
+    }
+};
+
+const registrationCompletionText = (registration, result) =>
+    '🎉 作品登録完了！\n\n' +
+    `タイトル：${result.artwork.title}\n` +
+    `種別：${registrationTypeLabel(registration)}\n` +
+    `作者：${result.artwork.author}\n` +
+    `📚 元ネタ：${result.relatedWorkName || 'なし'}\n` +
+    `👤 キャラクター：${result.characterNames.join('、') || 'なし'}\n` +
+    `🏷️ タグ：${result.tagNames.join('、')}\n` +
+    `登録者：${result.artwork.registeredBy}\n` +
+    `登録番号：${result.number}`;
+
+// 画像メッセージを受け取り、種別選択へ進む
+const handleRegistrationImage = async (message, registration) => {
+    const attachment = message.attachments.first();
+
+    if (!attachment) {
+        await message.reply({
+            content: '画像を添付して送ってください！',
+            components: [regCancelRow(registration)]
+        });
+        return;
+    }
+
+    if (!attachment.contentType?.startsWith('image/')) {
+        await message.reply('画像ファイルを送ってください！');
+        return;
+    }
+
+    if (attachment.size > 10 * 1024 * 1024) {
+        await message.reply('画像は10MB以下にしてください！');
+        return;
+    }
+
+    const extensions = {
+        'image/png': '.png',
+        'image/jpeg': '.jpg',
+        'image/gif': '.gif',
+        'image/webp': '.webp'
+    };
+
+    const extension = extensions[attachment.contentType];
+
+    if (!extension) {
+        await message.reply('PNG、JPG、GIF、WEBP形式に対応しています！');
+        return;
+    }
+
+    try {
+        const response = await fetch(attachment.url);
+
+        if (!response.ok) {
+            throw new Error('画像の取得に失敗しました');
+        }
+
+        // 確認画面で確定するまではファイルに保存しない
+        registration.imageBuffer = Buffer.from(
+            await response.arrayBuffer()
+        );
+        registration.imageExtension = extension;
+        registration.stage = 'type';
+        touchRegistration(registration);
+
+        await message.reply(registrationTypePrompt(registration));
+    } catch (error) {
+        console.error(error);
+        await message.reply(
+            '画像の取得に失敗しました。もう一度試してください！'
+        );
+    }
 };
 
 // 候補選択・確認・入力の待機中かどうか
@@ -3180,6 +3831,294 @@ return;
         }
     }
 
+    // 作品登録フローの名前入力・キャンセル
+    // 他の候補選択・確認の待機処理より後、通常コマンドより先に判定する。
+    const activeRegistration = registrations.get(userId);
+
+    if (activeRegistration) {
+        const answer = message.content.trim();
+
+        if (answer === '!cancel' || answer === 'キャンセル') {
+            cancelRegistration(userId);
+            await message.reply(
+                '作品登録をキャンセルしました！\n' +
+                'また登録したくなったら「しの、登録して」と' +
+                '声をかけてくださいね。'
+            );
+            return;
+        }
+
+        // 新しい元ネタ名の入力待ち
+        if (activeRegistration.stage === 'newRelatedWork') {
+            if (!answer || answer.length > 100) {
+                await message.reply(
+                    '元ネタの名前は1文字以上、100文字以内で' +
+                    'お願いしますね。'
+                );
+                return;
+            }
+
+            try {
+                const matches = await findRelatedWorks(answer);
+
+                if (matches.length > 0) {
+                    // 同じ名前・別名の元ネタが既にあれば、そちらを使う
+                    activeRegistration.relatedWorkId = matches[0].id;
+                    activeRegistration.relatedWorkName = matches[0].name;
+                    activeRegistration.pendingRelatedWorkName = null;
+                } else {
+                    // 作成は確認画面で確定したときに行う
+                    activeRegistration.relatedWorkId = null;
+                    activeRegistration.relatedWorkName = null;
+                    activeRegistration.pendingRelatedWorkName =
+                        answer.normalize('NFKC').trim()
+                            .replace(/\s+/g, ' ');
+                }
+
+                activeRegistration.stage = 'characters';
+                touchRegistration(activeRegistration);
+
+                await message.reply(
+                    await registrationCharacterPrompt(activeRegistration)
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply('元ネタの確認に失敗しました……。');
+            }
+
+            return;
+        }
+
+        // 新しいキャラクター名の入力待ち
+        if (activeRegistration.stage === 'newCharacter') {
+            if (!answer || answer.length > 100) {
+                await message.reply(
+                    'キャラクター名は1文字以上、100文字以内で' +
+                    'お願いしますね。'
+                );
+                return;
+            }
+
+            try {
+                const matches = await findCharacters(answer);
+                const sameWorkMatch = activeRegistration.relatedWorkId
+                    ? matches.find(character =>
+                        (character.relatedWorkIds || [])
+                            .includes(activeRegistration.relatedWorkId))
+                    : null;
+
+                if (sameWorkMatch || matches.length > 0) {
+                    // 同名キャラクターがいる場合は、勝手に統合せず確認する
+                    const conflict = sameWorkMatch || matches[0];
+                    activeRegistration.pendingCharacterName =
+                        answer.normalize('NFKC').trim()
+                            .replace(/\s+/g, ' ');
+                    activeRegistration.conflictCharacterId = conflict.id;
+                    activeRegistration.conflictCharacterName =
+                        conflict.name;
+                    activeRegistration.stage = 'characterConflict';
+                    touchRegistration(activeRegistration);
+
+                    const buttons = [
+                        regButton(
+                            activeRegistration,
+                            'charuse',
+                            `既存の「${conflict.name}」を使う`,
+                            ButtonStyle.Primary
+                        )
+                    ];
+
+                    // 元ネタが決まっている（または新規）場合だけ
+                    // 別人として登録できる
+                    if (
+                        activeRegistration.relatedWorkId ||
+                        activeRegistration.pendingRelatedWorkName
+                    ) {
+                        if (!sameWorkMatch) {
+                            buttons.push(regButton(
+                                activeRegistration,
+                                'charforce',
+                                '別人として登録する',
+                                ButtonStyle.Secondary
+                            ));
+                        }
+                    }
+
+                    buttons.push(
+                        regButton(
+                            activeRegistration,
+                            'charretry',
+                            '名前を入力し直す',
+                            ButtonStyle.Secondary
+                        ),
+                        regButton(
+                            activeRegistration,
+                            'cancel',
+                            'キャンセル',
+                            ButtonStyle.Secondary
+                        )
+                    );
+
+                    await message.reply({
+                        content:
+                            `「${answer}」というキャラクターは` +
+                            '既に登録されています！\n' +
+                            '同じキャラクターなら「既存を使う」、' +
+                            '同名の別人なら「別人として登録する」を' +
+                            '選んでくださいね。',
+                        components: [
+                            new ActionRowBuilder().addComponents(buttons)
+                        ]
+                    });
+                    return;
+                }
+
+                activeRegistration.pendingCharacterName =
+                    answer.normalize('NFKC').trim()
+                        .replace(/\s+/g, ' ');
+                activeRegistration.pendingCharacterForce = false;
+                activeRegistration.stage = 'title';
+                touchRegistration(activeRegistration);
+
+                await message.reply(
+                    registrationTitlePrompt(activeRegistration)
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply(
+                    'キャラクターの確認に失敗しました……。'
+                );
+            }
+
+            return;
+        }
+
+        // 新しいタグ名の入力待ち
+        if (activeRegistration.stage === 'newTag') {
+            if (!answer || answer.length > 50) {
+                await message.reply(
+                    'タグ名は1文字以上、50文字以内でお願いしますね。'
+                );
+                return;
+            }
+
+            try {
+                const matches = await findTags(answer);
+
+                if (matches.length > 0) {
+                    if (!activeRegistration.tagIds
+                        .includes(matches[0].id)) {
+                        activeRegistration.tagIds.push(matches[0].id);
+                        activeRegistration.tagNames.push(matches[0].name);
+                    }
+
+                    activeRegistration.pendingTagName = null;
+                    activeRegistration.stage = 'confirm';
+                    touchRegistration(activeRegistration);
+
+                    await message.reply(
+                        registrationConfirmPrompt(activeRegistration)
+                    );
+                    return;
+                }
+
+                const similarTags = await findSimilarTags(answer);
+
+                if (similarTags.length > 0) {
+                    // 表記揺れ防止のため、似たタグがあれば確認する
+                    activeRegistration.pendingTagName =
+                        answer.normalize('NFKC').trim()
+                            .replace(/\s+/g, ' ');
+                    activeRegistration.stage = 'tagSimilarConfirm';
+                    touchRegistration(activeRegistration);
+
+                    await message.reply({
+                        content:
+                            `似たタグが見つかりました！\n\n` +
+                            similarTags
+                                .map(tag => `・${tag.name}`)
+                                .join('\n') +
+                            `\n\n「${answer}」を新しいタグとして` +
+                            '登録しますか？',
+                        components: [
+                            new ActionRowBuilder().addComponents(
+                                regButton(
+                                    activeRegistration,
+                                    'tagnewok',
+                                    '新しいタグとして登録する',
+                                    ButtonStyle.Primary
+                                ),
+                                regButton(
+                                    activeRegistration,
+                                    'tagnewback',
+                                    'タグ選択に戻る',
+                                    ButtonStyle.Secondary
+                                ),
+                                regButton(
+                                    activeRegistration,
+                                    'cancel',
+                                    'キャンセル',
+                                    ButtonStyle.Secondary
+                                )
+                            )
+                        ]
+                    });
+                    return;
+                }
+
+                activeRegistration.pendingTagName =
+                    answer.normalize('NFKC').trim()
+                        .replace(/\s+/g, ' ');
+                activeRegistration.stage = 'confirm';
+                touchRegistration(activeRegistration);
+
+                await message.reply(
+                    registrationConfirmPrompt(activeRegistration)
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply('タグの確認に失敗しました……。');
+            }
+
+            return;
+        }
+
+        // 新しい作者名の入力待ち
+        if (activeRegistration.stage === 'authorName') {
+            if (!answer) {
+                await message.reply('作者名を入力してください！');
+                return;
+            }
+
+            if (answer.length > 100) {
+                await message.reply(
+                    '作者名は100文字以内でお願いします！'
+                );
+                return;
+            }
+
+            try {
+                const authors = await getAuthors();
+                const existingAuthor = authors.find(
+                    name => name.toLowerCase() === answer.toLowerCase()
+                );
+
+                activeRegistration.author = existingAuthor || answer;
+                activeRegistration.stage = 'tags';
+                touchRegistration(activeRegistration);
+
+                await message.reply(
+                    await registrationTagPrompt(activeRegistration)
+                );
+            } catch (error) {
+                console.error(error);
+                await message.reply('作者の確認に失敗しました……。');
+            }
+
+            return;
+        }
+    }
+
     // 志乃への呼びかけを認識
     const shinoPattern = /^(琴真\s*志乃|志乃|シノ|しの)(?:さん|ちゃん|様)?[、,\s　!！:：]/;
     let commandText = message.content;
@@ -3215,6 +4154,41 @@ return;
         return;
     }
 
+
+
+    // 作品登録の開始（直感的UI改善・第2段階）
+    // 「しの、作品を登録して」「しの、登録して」＋画像で開始できる。
+    // タグ・キャラクター・元ネタの登録とは言い方を厳密に分ける。
+    if (
+        /^(この)?(作品|画像|絵|イラスト)?を?(登録して|登録お願いします|登録お願い|登録したい)(ください|ね)?[！!。．.\s]*$/
+            .test(commandTextWithoutQuotedNames.trim())
+    ) {
+        const existing = registrations.get(userId);
+
+        if (existing && existing.stage !== 'image') {
+            await message.reply({
+                content:
+                    '今、作品登録の途中ですよ！\n' +
+                    '続きを進めるか、下のボタンでキャンセルして' +
+                    'くださいね。',
+                components: [regCancelRow(existing)]
+            });
+            return;
+        }
+
+        const registration = existing ||
+            startRegistration(userId, message.channel);
+        registration.channel = message.channel;
+        touchRegistration(registration);
+
+        if (message.attachments.first()) {
+            await handleRegistrationImage(message, registration);
+        } else {
+            await message.reply(registrationImagePrompt(registration));
+        }
+
+        return;
+    }
 
 // 作品名を取得する共通処理
 const extractArtworkKeyword = (text) => {
@@ -5689,6 +6663,18 @@ if (
         const tagDisplay =
             artworkTags.map(tag => tag.name).join('、') || 'なし';
 
+        const artworkRelatedWorks =
+            await getArtworkRelatedWorks(artwork);
+        const relatedWorkDisplay =
+            artworkRelatedWorks.map(item => item.name).join('、') ||
+            'なし';
+
+        const artworkCharacters =
+            await getArtworkCharacters(artwork);
+        const characterDisplay =
+            artworkCharacters.map(item => item.name).join('、') ||
+            'なし';
+
         const imagePath = path.join(UPLOAD_DIR, artwork.imageFile);
 
         // 画像付きで紹介
@@ -5697,6 +6683,8 @@ if (
                 `🎲 **過去作品を発掘！**\n\n` +
                 `**${artwork.title}**\n` +
                 `作者：${artwork.author}\n` +
+                `📚 元ネタ：${relatedWorkDisplay}\n` +
+                `👤 キャラクター：${characterDisplay}\n` +
                 `🏷️ タグ：${tagDisplay}`,
             files: [imagePath]
         });
@@ -6112,6 +7100,19 @@ const descriptionDisplay = artwork.description
         const tagDisplay =
             artworkTags.map(tag => tag.name).join('、') || 'なし';
 
+        // 元ネタ・キャラクターを取得（無い既存作品は「なし」）
+        const artworkRelatedWorks =
+            await getArtworkRelatedWorks(artwork);
+        const relatedWorkDisplay =
+            artworkRelatedWorks.map(item => item.name).join('、') ||
+            'なし';
+
+        const artworkCharacters =
+            await getArtworkCharacters(artwork);
+        const characterDisplay =
+            artworkCharacters.map(item => item.name).join('、') ||
+            'なし';
+
         const imagePath = path.join(UPLOAD_DIR, artwork.imageFile);
 
         // 作品詳細とコメントを画像付きで表示
@@ -6123,6 +7124,8 @@ const descriptionDisplay = artwork.description
                 `**作者：** ${artwork.author}\n` +
                 `**登録者：** ${registeredBy}\n` +
                 `**登録日時：** ${date}\n` +
+                `📚 **元ネタ：** ${relatedWorkDisplay}\n` +
+                `👤 **キャラクター：** ${characterDisplay}\n` +
                 `🏷️ **タグ：** ${tagDisplay}\n\n` +
                 `📝 **紹介文：**\n${descriptionDisplay}\n\n` +
                 `💬 **コメント一覧（${artworkComments.length}件）**\n\n` +
@@ -6163,19 +7166,23 @@ const descriptionDisplay = artwork.description
         return;
     }
 
-    // 登録開始
+    // 登録開始（従来の英語コマンドも残す）
     if (message.content === '!register') {
-        registrations.set(userId, { stage: 'image' });
+        const registration =
+            startRegistration(userId, message.channel);
 
-        await message.reply(
-            '作品登録を開始します！\nまず、登録したい画像を添付して送ってください！'
-        );
+        if (message.attachments.first()) {
+            await handleRegistrationImage(message, registration);
+        } else {
+            await message.reply(registrationImagePrompt(registration));
+        }
+
         return;
     }
 
-    // 登録キャンセル
+    // 登録キャンセル（登録途中でない場合も従来通り返信する）
     if (message.content === '!cancel') {
-        registrations.delete(userId);
+        cancelRegistration(userId);
         await message.reply('作品登録をキャンセルしました！');
         return;
     }
@@ -6582,167 +7589,24 @@ if (message.content.startsWith('!comment ')) {
 
     if (!registration) return;
 
-    // 画像を受け取る
+    // 画像を受け取る（確認画面で確定するまでは保存しない）
     if (registration.stage === 'image') {
-
-        const attachment = message.attachments.first();
-
-        if (!attachment) {
-            await message.reply('画像を添付して送ってください！');
-            return;
-        }
-
-        if (!attachment.contentType?.startsWith('image/')) {
-            await message.reply('画像ファイルを送ってください！');
-            return;
-        }
-
-        if (attachment.size > 10 * 1024 * 1024) {
-            await message.reply('画像は10MB以下にしてください！');
-            return;
-        }
-
-        const extensions = {
-            'image/png': '.png',
-            'image/jpeg': '.jpg',
-            'image/gif': '.gif',
-            'image/webp': '.webp'
-        };
-
-        const extension = extensions[attachment.contentType];
-
-        if (!extension) {
-            await message.reply('PNG、JPG、GIF、WEBP形式に対応しています！');
-            return;
-        }
-
-        try {
-            await fs.mkdir(UPLOAD_DIR, { recursive: true });
-
-            const response = await fetch(attachment.url);
-
-            if (!response.ok) {
-                throw new Error('画像の取得に失敗しました');
-            }
-
-            const imageBuffer = Buffer.from(
-                await response.arrayBuffer()
-            );
-
-            const fileName = `${randomUUID()}${extension}`;
-
-            await fs.writeFile(
-                path.join(UPLOAD_DIR, fileName),
-                imageBuffer
-            );
-
-            registration.imageFile = fileName;
-            registration.stage = 'title';
-
-            await message.reply(
-                '画像を保存しました！\n次に作品のタイトルを送ってください！'
-            );
-
-        } catch (error) {
-            console.error(error);
-            await message.reply('画像の保存に失敗しました。もう一度試してください！');
-        }
-
+        registration.channel = message.channel;
+        await handleRegistrationImage(message, registration);
         return;
     }
 
-
-// 新しい作者名を受け取る
-if (registration.stage === 'authorName') {
-
-    const author = message.content.trim();
-
-    if (!author) {
-        await message.reply('作者名を入力してください！');
-        return;
-    }
-
-    if (author.length > 100) {
-        await message.reply('作者名は100文字以内でお願いします！');
-        return;
-    }
-
-    try {
-        // 同じ名前の作者がすでに登録されていないか確認
-        const authors = await getAuthors();
-
-        const existingAuthor = authors.find(
-            name => name.toLowerCase() === author.toLowerCase()
-        );
-
-        const finalAuthor = existingAuthor || author;
-
-        // 作品を保存
-        const result = await saveArtwork(
-            registration,
-            finalAuthor,
-            message.author
-        );
-
-        await message.reply(
-            `🎉 作品登録完了！\n\n` +
-            `タイトル：${result.artwork.title}\n` +
-            `作者：${result.artwork.author}\n` +
-            `登録者：${result.artwork.registeredBy}\n` +
-            `登録番号：${result.number}`
-        );
-
-        console.log(`作品を登録しました：${result.artwork.title}`);
-
-    } catch (error) {
-        console.error(error);
-        await message.reply('作品情報の保存に失敗しました！');
-    }
-
-    return;
-}
-
-
-    // タイトルを受け取る
-    if (registration.stage === 'title') {
-
-        const title = message.content.trim();
-
-        if (!title) {
-            await message.reply('作品タイトルを入力してください！');
-            return;
-        }
-
-        if (title.length > 100) {
-            await message.reply('タイトルは100文字以内でお願いします！');
-            return;
-        }
-
-        try {
-            // 登録済みの作者一覧を取得
-            const authors = await getAuthors();
-
-            // 登録情報を一時保存
-            registration.title = title;
-            registration.authorOptions = authors.slice(0, 23);
-            registration.stage = 'author';
-
-            // 作者選択メニューを表示
-            await message.reply({
-                content:
-                    `タイトル「${title}」を受け付けました！\n\n` +
-                    `次に、この作品の作者を選んでください！`,
-                components: [
-                    createAuthorMenu(userId, registration.authorOptions)
-                ]
-            });
-
-        } catch (error) {
-            console.error(error);
-            await message.reply('作者一覧の読み込みに失敗しました！');
-        }
-
-        return;
+    // ボタン・プルダウン・入力フォームで進める段階では、
+    // チャットの文章では進まないことを案内する
+    if (message.content.trim()) {
+        await message.reply({
+            content:
+                '作品登録の途中ですよ！\n' +
+                '上のボタンやプルダウンから選んでくださいね。' +
+                'やめる場合は下のキャンセルボタンか、' +
+                '「キャンセル」と送ってください。',
+            components: [regCancelRow(registration)]
+        });
     }
 
 });
@@ -6768,8 +7632,16 @@ const saveArtwork = async (registration, author, user) => {
         registeredBy: user.globalName || user.username,
         registeredById: user.id,
         createdAt: new Date().toISOString(),
-        imageFile: registration.imageFile
+        imageFile: registration.imageFile,
+        // 登録フローで設定された分類（無い場合は空配列）
+        relatedWorkIds: registration.relatedWorkIds || [],
+        characterIds: registration.characterIds || [],
+        tagIds: registration.tagIds || []
     };
+
+    if (registration.description) {
+        artwork.description = registration.description;
+    }
 
     artworks.push(artwork);
 
@@ -6781,7 +7653,7 @@ const saveArtwork = async (registration, author, user) => {
         'utf8'
     );
 
-    registrations.delete(user.id);
+    cancelRegistration(user.id);
 
     return {
         artwork: artwork,
@@ -6789,8 +7661,434 @@ const saveArtwork = async (registration, author, user) => {
     };
 };
 
-// 作者選択メニューの処理
+// メニュー・登録フロー・作者選択のインタラクション処理
 client.on('interactionCreate', async (interaction) => {
+
+    // 作品登録フローのボタン・プルダウン・入力フォーム
+    // 操作できるのは登録を始めた本人だけ。
+    if (interaction.customId.startsWith('reg_')) {
+        const [, token, action] = interaction.customId.split('_');
+        const registration = registrations.get(interaction.user.id);
+
+        if (!registration || registration.token !== token) {
+            // 他の人の登録フロー、または終了済みのフロー
+            const someoneElses = [...registrations.values()]
+                .some(item => item.token === token);
+
+            await interaction.reply({
+                content: someoneElses
+                    ? 'この登録は他の方が進めているものなので、' +
+                      '操作できません。\n' +
+                      'ご自分の作品は「しの、メニュー」の' +
+                      '「🎨 作品を登録」からどうぞ！'
+                    : 'この作品登録はすでに終了しているようです！\n' +
+                      'もう一度「しの、登録して」から始めてくださいね。',
+                ephemeral: true
+            });
+            return;
+        }
+
+        touchRegistration(registration);
+        registration.channel = interaction.channel || registration.channel;
+
+        try {
+            // キャンセル（どの画面からでも）
+            if (action === 'cancel') {
+                cancelRegistration(interaction.user.id);
+
+                await interaction.update({
+                    content:
+                        '作品登録をキャンセルしました！\n' +
+                        'また登録したくなったら「しの、登録して」と' +
+                        '声をかけてくださいね。',
+                    components: [],
+                    files: []
+                });
+                return;
+            }
+
+            // 最初からやり直す
+            if (action === 'restart') {
+                const restarted = startRegistration(
+                    interaction.user.id,
+                    interaction.channel
+                );
+
+                await interaction.update({
+                    ...registrationImagePrompt(restarted),
+                    files: []
+                });
+                return;
+            }
+
+            // 種別選択：オリジナルはそのままタイトル入力へ
+            // （キャラクターは元ネタに紐付くため、オリジナルでは
+            //  選択を出さない。あとから追加コマンドで付けられる）
+            if (interaction.customId.endsWith('_type_original')) {
+                registration.type = 'original';
+                registration.relatedWorkId = null;
+                registration.relatedWorkName = null;
+                registration.pendingRelatedWorkName = null;
+                registration.characterIds = [];
+                registration.characterNames = [];
+                registration.pendingCharacterName = null;
+                registration.stage = 'title';
+
+                await interaction.showModal(
+                    registrationTitleModal(registration)
+                );
+                return;
+            }
+
+            if (interaction.customId.endsWith('_type_fanart')) {
+                registration.type = 'fanart';
+                registration.stage = 'relatedWork';
+
+                await interaction.update(
+                    await registrationRelatedWorkPrompt(registration)
+                );
+                return;
+            }
+
+            // 元ネタ選択
+            if (action === 'related') {
+                const selected = interaction.values[0];
+
+                if (selected === 'skip') {
+                    registration.relatedWorkId = null;
+                    registration.relatedWorkName = null;
+                    registration.pendingRelatedWorkName = null;
+                    registration.characterIds = [];
+                    registration.characterNames = [];
+                    registration.pendingCharacterName = null;
+                    registration.stage = 'title';
+
+                    await interaction.showModal(
+                        registrationTitleModal(registration)
+                    );
+                    return;
+                }
+
+                if (selected === 'new') {
+                    registration.stage = 'newRelatedWork';
+
+                    await interaction.update({
+                        content:
+                            '新しい元ネタですね！\n' +
+                            '元ネタの名前をチャットで送ってください。',
+                        components: [regCancelRow(registration)]
+                    });
+                    return;
+                }
+
+                const relatedWork = await getRelatedWorkById(selected);
+
+                if (!relatedWork) {
+                    await interaction.reply({
+                        content:
+                            '元ネタが見つかりませんでした……。' +
+                            'もう一度選んでくださいね。',
+                        ephemeral: true
+                    });
+                    return;
+                }
+
+                registration.relatedWorkId = relatedWork.id;
+                registration.relatedWorkName = relatedWork.name;
+                registration.pendingRelatedWorkName = null;
+                registration.stage = 'characters';
+
+                await interaction.update(
+                    await registrationCharacterPrompt(registration)
+                );
+                return;
+            }
+
+            // キャラクター選択（複数選択）
+            if (action === 'characters') {
+                const values = interaction.values || [];
+                const wantsNew = values.includes('new');
+                const selectedIds = values.filter(
+                    value => value !== 'skip' && value !== 'new'
+                );
+
+                const characters = await loadCharacters();
+                const selectedCharacters = selectedIds
+                    .map(id => characters.find(item => item.id === id))
+                    .filter(item => item);
+
+                registration.characterIds =
+                    selectedCharacters.map(item => item.id);
+                registration.characterNames =
+                    selectedCharacters.map(item => item.name);
+
+                if (wantsNew) {
+                    registration.stage = 'newCharacter';
+
+                    await interaction.update({
+                        content:
+                            '新しいキャラクターですね！\n' +
+                            'キャラクターの名前をチャットで' +
+                            '送ってください。',
+                        components: [regCancelRow(registration)]
+                    });
+                    return;
+                }
+
+                registration.pendingCharacterName = null;
+                registration.stage = 'title';
+
+                await interaction.showModal(
+                    registrationTitleModal(registration)
+                );
+                return;
+            }
+
+            // 同名キャラクター：既存を使う
+            if (action === 'charuse') {
+                if (registration.conflictCharacterId &&
+                    !registration.characterIds
+                        .includes(registration.conflictCharacterId)) {
+                    registration.characterIds
+                        .push(registration.conflictCharacterId);
+                    registration.characterNames
+                        .push(registration.conflictCharacterName);
+                }
+
+                registration.pendingCharacterName = null;
+                registration.conflictCharacterId = null;
+                registration.conflictCharacterName = null;
+                registration.stage = 'title';
+
+                await interaction.update(
+                    registrationTitlePrompt(registration)
+                );
+                return;
+            }
+
+            // 同名キャラクター：別人として登録する
+            if (action === 'charforce') {
+                registration.pendingCharacterForce = true;
+                registration.conflictCharacterId = null;
+                registration.conflictCharacterName = null;
+                registration.stage = 'title';
+
+                await interaction.update(
+                    registrationTitlePrompt(registration)
+                );
+                return;
+            }
+
+            // 同名キャラクター：名前を入力し直す
+            if (action === 'charretry') {
+                registration.pendingCharacterName = null;
+                registration.conflictCharacterId = null;
+                registration.conflictCharacterName = null;
+                registration.stage = 'newCharacter';
+
+                await interaction.update({
+                    content:
+                        '分かりました！\n' +
+                        'キャラクターの名前をもう一度' +
+                        'チャットで送ってください。',
+                    components: [regCancelRow(registration)]
+                });
+                return;
+            }
+
+            // タイトル・紹介文フォームを開く
+            if (action === 'opentitle') {
+                await interaction.showModal(
+                    registrationTitleModal(registration)
+                );
+                return;
+            }
+
+            // タイトル・紹介文フォームの送信
+            if (action === 'titlemodal') {
+                const title = interaction.fields
+                    .getTextInputValue('title').trim();
+                const description = interaction.fields
+                    .getTextInputValue('description').trim();
+
+                if (!title || title.length > 100) {
+                    await interaction.reply({
+                        content:
+                            'タイトルは1文字以上、100文字以内で' +
+                            'お願いしますね。',
+                        ephemeral: true
+                    });
+                    return;
+                }
+
+                if (description.length > 1000) {
+                    await interaction.reply({
+                        content:
+                            '紹介文は1000文字以内でお願いしますね。',
+                        ephemeral: true
+                    });
+                    return;
+                }
+
+                registration.title = title;
+                registration.description = description;
+                registration.stage = 'author';
+
+                const prompt =
+                    await registrationAuthorPrompt(registration);
+
+                try {
+                    await interaction.update(prompt);
+                } catch (error) {
+                    await interaction.reply(prompt);
+                }
+
+                return;
+            }
+
+            // タグ選択（複数選択）
+            if (action === 'tags') {
+                const values = interaction.values || [];
+                const wantsNew = values.includes('new');
+                const selectedIds = values.filter(
+                    value => value !== 'skip' && value !== 'new'
+                );
+
+                const tags = await loadTags();
+                const selectedTags = selectedIds
+                    .map(id => tags.find(item => item.id === id))
+                    .filter(item => item);
+
+                registration.tagIds =
+                    selectedTags.map(item => item.id);
+                registration.tagNames =
+                    selectedTags.map(item => item.name);
+
+                if (wantsNew) {
+                    registration.stage = 'newTag';
+
+                    await interaction.update({
+                        content:
+                            '新しいタグですね！\n' +
+                            'タグの名前をチャットで送ってください。',
+                        components: [regCancelRow(registration)]
+                    });
+                    return;
+                }
+
+                registration.pendingTagName = null;
+                registration.stage = 'confirm';
+
+                await interaction.update(
+                    registrationConfirmPrompt(registration)
+                );
+                return;
+            }
+
+            // 似たタグがあっても新しいタグとして登録する
+            if (action === 'tagnewok') {
+                registration.stage = 'confirm';
+
+                await interaction.update(
+                    registrationConfirmPrompt(registration)
+                );
+                return;
+            }
+
+            // タグ選択に戻る
+            if (action === 'tagnewback') {
+                registration.pendingTagName = null;
+                registration.stage = 'tags';
+
+                await interaction.update(
+                    await registrationTagPrompt(registration)
+                );
+                return;
+            }
+
+            // 確認画面：登録する（ここで初めて保存）
+            if (action === 'confirm') {
+                await interaction.deferUpdate();
+
+                try {
+                    const result = await finalizeRegistration(
+                        registration,
+                        interaction.user
+                    );
+
+                    cancelRegistration(interaction.user.id);
+
+                    await interaction.editReply({
+                        content: registrationCompletionText(
+                            registration,
+                            result
+                        ),
+                        components: []
+                    });
+
+                    console.log(
+                        `作品を登録しました：${result.artwork.title}`
+                    );
+                } catch (error) {
+                    console.error(error);
+
+                    await interaction.editReply({
+                        content:
+                            error.message === 'character-conflict'
+                                ? '同じ名前のキャラクターが既にいるため、' +
+                                  '登録を完了できませんでした……。\n' +
+                                  '「最初からやり直す」で、キャラクター' +
+                                  '選択から既存のキャラクターを選んで' +
+                                  'くださいね。'
+                                : '作品情報の保存に失敗しました……。\n' +
+                                  'もう一度「登録する」を押すか、' +
+                                  'キャンセルしてくださいね。',
+                        components: [
+                            new ActionRowBuilder().addComponents(
+                                regButton(
+                                    registration,
+                                    'confirm',
+                                    '✅ 登録する',
+                                    ButtonStyle.Primary
+                                ),
+                                regButton(
+                                    registration,
+                                    'restart',
+                                    '最初からやり直す',
+                                    ButtonStyle.Secondary
+                                ),
+                                regButton(
+                                    registration,
+                                    'cancel',
+                                    'キャンセル',
+                                    ButtonStyle.Secondary
+                                )
+                            )
+                        ]
+                    });
+                }
+
+                return;
+            }
+        } catch (error) {
+            console.error(error);
+
+            try {
+                await interaction.reply({
+                    content:
+                        '登録の途中で問題が起きました……。\n' +
+                        'もう一度試すか、キャンセルしてくださいね。',
+                    ephemeral: true
+                });
+            } catch (replyError) {
+                console.error(replyError);
+            }
+
+            return;
+        }
+
+        return;
+    }
 
     // メニューのカテゴリボタン（直感的UI改善・第1段階）
     // 押した本人にだけ見える形で案内し、登録も押した本人のものとして開始する。
@@ -6801,15 +8099,15 @@ client.on('interactionCreate', async (interaction) => {
     ) {
         const category = interaction.customId.slice('menu_'.length);
 
-        // 作品登録は既存の登録フロー（!register相当）をそのまま開始する
+        // 作品登録は新しい登録フローを開始する
         if (category === 'register') {
-            registrations.set(interaction.user.id, { stage: 'image' });
+            const registration = startRegistration(
+                interaction.user.id,
+                interaction.channel
+            );
 
             await interaction.reply({
-                content:
-                    '作品登録を開始します！\n' +
-                    'まず、登録したい画像を添付して送ってください！\n' +
-                    '（やめる場合は `!cancel` と送ってくださいね）',
+                ...registrationImagePrompt(registration),
                 ephemeral: true
             });
             return;
@@ -6835,11 +8133,27 @@ client.on('interactionCreate', async (interaction) => {
     // 作者選択メニュー以外は無視
     if (!interaction.customId.startsWith('author_select_')) return;
 
-    // 操作したユーザーの登録情報を取得
+    // 作者選択は登録を始めた本人のみ操作できる
+    const authorSelectParts =
+        interaction.customId.slice('author_select_'.length).split('_');
+    const ownerId = authorSelectParts[0];
+    const ownerToken = authorSelectParts[1];
+
+    if (interaction.user.id !== ownerId) {
+        await interaction.reply({
+            content:
+                'この登録は他の方が進めているものなので、' +
+                '操作できません。',
+            ephemeral: true
+        });
+        return;
+    }
+
     const userId = interaction.user.id;
     const registration = registrations.get(userId);
 
-    if (!registration || registration.stage !== 'author') {
+    if (!registration || registration.stage !== 'author' ||
+        (ownerToken && registration.token !== ownerToken)) {
         await interaction.reply({
             content: 'この作品登録はすでに終了しているようです！',
             ephemeral: true
@@ -6847,8 +8161,10 @@ client.on('interactionCreate', async (interaction) => {
         return;
     }
 
+    touchRegistration(registration);
+
     // Discordに先に応答してタイムアウトを防ぐ
-await interaction.deferUpdate();
+    await interaction.deferUpdate();
 
     const selected = interaction.values[0];
 
@@ -6864,9 +8180,11 @@ await interaction.deferUpdate();
         registration.author = registration.authorOptions[index];
 
         if (!registration.author) {
-            await interaction.reply({
-                content: '作者情報を取得できませんでした。もう一度登録してください！',
-                ephemeral: true
+            await interaction.editReply({
+                content:
+                    '作者情報を取得できませんでした。' +
+                    'もう一度登録してください！',
+                components: []
             });
             return;
         }
@@ -6877,53 +8195,40 @@ await interaction.deferUpdate();
         registration.stage = 'authorName';
 
         await interaction.editReply({
-            content: '新しい作者名を入力してください！',
+            content:
+                '新しい作者名をチャットで入力してください！',
+            components: [regCancelRow(registration)]
+        });
+
+        return;
+    }
+
+    // 作者を確定できない選択
+    else {
+        await interaction.editReply({
+            content: '選択内容を認識できませんでした！',
             components: []
         });
-
         return;
     }
 
-    // 作者を確定して登録
-    else {
-        await interaction.reply({
-            content: '選択内容を認識できませんでした！',
-            ephemeral: true
+    // 作者が決まったらタグ選択へ進む
+    registration.stage = 'tags';
+
+    try {
+        await interaction.editReply(
+            await registrationTagPrompt(registration)
+        );
+    } catch (error) {
+        console.error(error);
+
+        await interaction.editReply({
+            content: 'タグ一覧の読み込みに失敗しました……。',
+            components: [regCancelRow(registration)]
         });
-        return;
     }
-
-    // 登録処理へ進む
-    // 作者を確定して作品を保存
-try {
-    const result = await saveArtwork(
-        registration,
-        registration.author,
-        interaction.user
-    );
-
-    await interaction.editReply({
-        content:
-            `🎉 作品登録完了！\n\n` +
-            `タイトル：${result.artwork.title}\n` +
-            `作者：${result.artwork.author}\n` +
-            `登録者：${result.artwork.registeredBy}\n` +
-            `登録番号：${result.number}`,
-        components: []
-    });
-
-    console.log(`作品を登録しました：${result.artwork.title}`);
-
-} catch (error) {
-    console.error(error);
-
-    await interaction.editReply({
-        content: '作品情報の保存に失敗しました！',
-        components: []
-    });
-}
-
 });
+
 
 // Discordにログイン
 client.login(process.env.DISCORD_TOKEN);

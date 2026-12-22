@@ -1,8 +1,9 @@
 // ART MEMORY Activity用 Edge Function（登録・遊び対応）
 // Discord OAuth認可コード交換 → 許可リスト照合 → 作品一覧・詳細＋署名付き画像URL、
 // お気に入り表示・切り替え、作品登録（既存マスタ選択＋似た名前の確認で表記ゆれ防止）、
-// 様々な遊び（今日の一枚の回答保存・お題ルーレットのお題追加。保存先は
-// daily_quiz_answers / prompt_words テーブル。未作成の場合は遊び画面だけエラーになる）
+// 様々な遊び（今日の一枚の回答保存・お題ルーレットのお題追加・線画交換。保存先は
+// daily_quiz_answers / prompt_words / line_art_entries テーブル。未作成の場合は該当画面だけエラーになる）
+// ジグソーパズル・神経衰弱は画面側だけで動く（保存なし）。
 // 背景音楽（BGM）は公開リポジトリに音源を置かず、非公開Storage
 // artwork-images バケットの bgm/n72.mp3 を署名付きURLで返す（無ければ null）。
 // 秘密情報はすべてシークレット（環境変数）から読む。コードに書かない。
@@ -575,6 +576,115 @@ async function deletePromptWord(body: any) {
   return json({ prompts: await buildPrompts() });
 }
 
+
+// ===== 線画交換 =====
+// 線画・塗った作品は通常の作品（artworks）として保存し、line_art_entries で
+// 種別と親の線画を記録する。閲覧画面での一般／線画分けは今回は入れない。
+async function buildLineArts() {
+  const entries = await rest(
+    "line_art_entries?select=artwork_id,kind,parent_artwork_id,created_at&order=created_at.asc");
+  if (!entries.length) return [];
+  const ids = [...new Set(entries.map((e: any) => e.artwork_id))];
+  const artworks = await rest(
+    `artworks?select=id,title,author,registered_by,description,image_path,created_at&id=in.(${ids.join(",")})`);
+  const byId = new Map(artworks.map((a: any) => [a.id, a]));
+  const view = async (entry: any) => {
+    const a = byId.get(entry.artwork_id);
+    if (!a) return null;
+    return {
+      id: a.id, title: a.title, author: a.author,
+      description: a.description || "",
+      imageUrl: await signedImageUrl(a.image_path),
+      registeredBy: a.registered_by || null,
+      createdAt: entry.created_at || a.created_at || null,
+    };
+  };
+  const coloredByParent = new Map<string, any[]>();
+  for (const entry of entries.filter((e: any) => e.kind === "colored")) {
+    const item = await view(entry);
+    if (!item) continue;
+    const list = coloredByParent.get(entry.parent_artwork_id) || [];
+    list.push(item);
+    coloredByParent.set(entry.parent_artwork_id, list);
+  }
+  const lines = [];
+  // 線画一覧は新しい順
+  for (const entry of entries.filter((e: any) => e.kind === "line").reverse()) {
+    const item = await view(entry);
+    if (item) lines.push({ ...item, colored: coloredByParent.get(entry.artwork_id) || [] });
+  }
+  return lines;
+}
+
+async function postLineArt(body: any, user: any) {
+  const kind = String(body.kind || "");
+  if (!["line", "colored"].includes(kind)) return json({ error: "投稿の種類が不正です" }, 400);
+  const parentArtworkId = body.parentArtworkId ? String(body.parentArtworkId) : null;
+  if (kind === "colored") {
+    if (!parentArtworkId || !UUID_RE.test(parentArtworkId)) {
+      return json({ error: "塗る線画が指定されていません。画面を開き直してください" }, 400);
+    }
+    const parents = await rest(
+      `line_art_entries?select=artwork_id&artwork_id=eq.${encodeURIComponent(parentArtworkId)}&kind=eq.line`);
+    if (!parents.length) return json({ error: "その線画が見つかりません。画面を開き直してください" }, 404);
+  }
+  const title = cleanName(body.title);
+  const authorName = cleanName(body.author);
+  const description = String(body.description ?? "").trim();
+  if (!title || title.length > 200) return json({ error: "タイトルを200文字以内で入力してください" }, 400);
+  if (!authorName || authorName.length > 100) return json({ error: "作者を選んでください" }, 400);
+  if (description.length > 2000) return json({ error: "紹介文は2000文字以内で入力してください" }, 400);
+
+  const match = String(body.imageDataUrl || "").match(/^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return json({ error: "画像はPNG・JPEG・GIF・WebPを選んでください" }, 400);
+
+  // 作者の表記ゆれ防止: 既存と正規化一致すれば既存表記を使い、似た新規名は
+  // registerArtwork 側の確認（409）に委ねる
+  const masters = await buildMasters();
+  const exactAuthor = masters.authors.find(
+    (name: string) => normalizeName(name) === normalizeName(authorName));
+  // 作品登録の仕組みをそのまま使う（画像検証・Storage・種別タグ・片付け込み）。
+  // 線画交換の目印タグも付ける。
+  const res = await registerArtwork({
+    artwork: {
+      kind: "オリジナル",
+      title,
+      author: exactAuthor
+        ? { existingName: exactAuthor }
+        : { newName: authorName, confirmSimilar: !!body.confirmSimilarAuthor },
+      description,
+      relatedWorkIds: [], newRelatedWorks: [],
+      characterIds: [], newCharacters: [],
+      tagIds: [],
+      newTags: [{ name: kind === "line" ? "線画交換" : "線画塗り絵", confirmSimilar: true }],
+    },
+    image: { name: String(body.fileName || "lineart"), type: match[1], dataBase64: match[2] },
+  }, user);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.artwork?.id) {
+    return json(
+      { error: data.error || "投稿に失敗しました", candidates: data.candidates || [] },
+      res.ok ? 502 : res.status);
+  }
+  try {
+    await restWrite("line_art_entries", "POST", {
+      artwork_id: data.artwork.id,
+      kind,
+      parent_artwork_id: kind === "colored" ? parentArtworkId : null,
+      created_by_id: String(user.id),
+    });
+  } catch (e) {
+    // 関連付けに失敗したら、作った作品・画像も片付けて中途半端に残さない
+    const row = await findArtworkRow(data.artwork.id).catch(() => null);
+    await restWrite(`artworks?id=eq.${data.artwork.id}`, "DELETE").catch(() => {});
+    if (row?.image_path) await deleteImage(row.image_path);
+    throw e;
+  }
+  let lineArts: any[] = [];
+  try { lineArts = await buildLineArts(); } catch { /* 投稿自体は成功 */ }
+  return json({ artwork: data.artwork, lineArts });
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
   if (!CLIENT_ID || !CLIENT_SECRET || ALLOWED.size === 0) return json({ error: "サーバー設定が未完了です（シークレットを確認してください）" }, 500);
@@ -612,6 +722,12 @@ Deno.serve(async (req) => {
     }
     if (body.action === "deletePromptWord") {
       return await deletePromptWord(body);
+    }
+    if (body.action === "getLineArt") {
+      return json({ lineArts: await buildLineArts() });
+    }
+    if (body.action === "postLineArt") {
+      return await postLineArt(body, user);
     }
     if (body.action === "registerArtwork") {
       return await registerArtwork(body, user);

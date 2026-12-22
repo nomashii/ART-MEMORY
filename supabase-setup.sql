@@ -203,3 +203,31 @@ grant all on table
     public.daily_quiz_answers,
     public.prompt_words
 to service_role;
+
+-- ============================================================
+-- 線画交換用テーブル
+-- 線画・塗った作品は通常の作品（artworks）として保存し、
+-- このテーブルで「線画」か「塗った作品（親の線画つき）」かを記録する。
+-- 閲覧画面での一般作品／線画の分けは今回は入れない。
+-- ============================================================
+create table if not exists public.line_art_entries (
+    artwork_id uuid primary key
+        references public.artworks(id) on delete cascade,
+    kind text not null check (kind in ('line', 'colored')),
+    parent_artwork_id uuid
+        references public.artworks(id) on delete cascade,
+    created_by_id text,
+    created_at timestamptz not null default now(),
+    check (
+        (kind = 'line' and parent_artwork_id is null)
+        or (kind = 'colored' and parent_artwork_id is not null)
+    )
+);
+create index if not exists line_art_entries_parent_idx
+    on public.line_art_entries (parent_artwork_id, created_at);
+create index if not exists line_art_entries_kind_idx
+    on public.line_art_entries (kind, created_at);
+
+alter table public.line_art_entries enable row level security;
+
+grant all on table public.line_art_entries to service_role;

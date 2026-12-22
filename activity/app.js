@@ -664,7 +664,7 @@ function mockPlayData() {
       myAnswer: null, answers: [], answeredCount: 0, memberCount: 3,
       correctAuthor: null, title: null, _mockAuthor: artwork.author, _mockTitle: artwork.title,
     } : null,
-    prompts: { modifiers: [], subjects: [] },
+    prompts: { modifiers: [{ id: "mock-1", text: "月明かりの", createdByName: "モック表示" }], subjects: [{ id: "mock-2", text: "お茶会の志乃", createdByName: "モック表示" }] },
     myArtworks: artworks.filter((a) => a.author === "作者A")
       .map((a) => ({ id: a.id, seq: a.seq, title: a.title, imageUrl: a.imageUrl })),
   };
@@ -698,12 +698,65 @@ async function loadPlay(force = false) {
     playFail(e?.message || "遊びの読み込みに失敗しました");
   }
 }
+function promptText(word) { return typeof word === "string" ? word : (word?.text || ""); }
 function renderPlay() {
   if (!playData) return;
   renderDaily();
   const m = playData.prompts?.modifiers || [], sub = playData.prompts?.subjects || [];
   document.getElementById("prompt-count").textContent =
     `みんなが足したお題：○○ ${m.length}件／△△ ${sub.length}件（初期のお題と合わせて引きます）`;
+  renderPromptList();
+}
+function renderPromptList() {
+  const box = document.getElementById("prompt-list");
+  if (!box) return;
+  const group = (slot, label, words) => `
+    <div class="prompt-list-group"><h5>${label}</h5>
+    ${words.length ? `<ul class="prompt-list">${words.map((w) => {
+      const text = promptText(w), id = typeof w === "string" ? "" : (w.id || "");
+      const by = typeof w === "string" ? "" : (w.createdByName || "");
+      return `<li><span>${esc(text)}${by ? ` <span class="prompt-by">（${esc(by)}）</span>` : ""}</span>
+        <button type="button" data-prompt-delete="${esc(slot)}" data-prompt-id="${esc(id)}" data-prompt-text="${esc(text)}">消す</button></li>`;
+    }).join("")}</ul>` : `<p class="note">まだありません。</p>`}</div>`;
+  box.innerHTML =
+    group("modifier", "○○（様子）", playData.prompts?.modifiers || []) +
+    group("subject", "△△（もの）", playData.prompts?.subjects || []);
+  box.querySelectorAll("[data-prompt-delete]").forEach((btn) =>
+    btn.addEventListener("click", () => deletePromptWord(btn)));
+}
+async function deletePromptWord(btn) {
+  // 確認ステップ: 1回目で確認表示、2回目で削除
+  if (btn.dataset.confirming !== "1") {
+    btn.dataset.confirming = "1";
+    btn.textContent = "本当に消す";
+    btn.classList.add("confirm-delete");
+    setPlayComment(`「${btn.dataset.promptText}」を消してよろしいですか。もう一度押すと消えます。`);
+    setTimeout(() => {
+      if (btn.isConnected && btn.dataset.confirming === "1") {
+        btn.dataset.confirming = ""; btn.textContent = "消す"; btn.classList.remove("confirm-delete");
+      }
+    }, 6000);
+    return;
+  }
+  const slot = btn.dataset.promptDelete, id = btn.dataset.promptId, text = btn.dataset.promptText;
+  clearPlayError();
+  btn.disabled = true;
+  try {
+    if (!accessToken) {
+      const list = slot === "modifier" ? playData.prompts.modifiers : playData.prompts.subjects;
+      const i = list.findIndex((w) => promptText(w) === text);
+      if (i >= 0) list.splice(i, 1);
+    } else {
+      const data = await playApi({ action: "deletePromptWord", slot, id, text });
+      if (!data.prompts) throw new Error("削除結果を受け取れませんでした。画面を開き直して確認してください。サーバー側（Edge Function）の貼り直しも確認してください。");
+      playData.prompts = data.prompts;
+    }
+    setPlayComment(`「${text}」を消しました。`);
+    renderPlay();
+  } catch (e) {
+    btn.disabled = false;
+    playFail(e?.message || "お題の削除に失敗しました");
+  }
 }
 function renderDaily() {
   const body = document.getElementById("daily-body");
@@ -756,8 +809,8 @@ async function answerDaily(guessedAuthor, btn) {
 }
 function drawFrom(list) { return list[Math.floor(Math.random() * list.length)]; }
 document.getElementById("theme-draw").addEventListener("click", () => {
-  const modifiers = [...DEFAULT_MODIFIERS, ...(playData?.prompts?.modifiers || [])];
-  const subjects = [...DEFAULT_SUBJECTS, ...(playData?.prompts?.subjects || [])];
+  const modifiers = [...DEFAULT_MODIFIERS, ...(playData?.prompts?.modifiers || []).map(promptText)];
+  const subjects = [...DEFAULT_SUBJECTS, ...(playData?.prompts?.subjects || []).map(promptText)];
   document.getElementById("theme-result").textContent = `${drawFrom(modifiers)}${drawFrom(subjects)}`;
   setPlayComment("お題を引いてまいりました。どんな作品になるのでしょうね。");
 });
@@ -769,10 +822,10 @@ async function addPromptWord(slot, inputId) {
   try {
     if (!accessToken) {
       const list = slot === "modifier" ? playData.prompts.modifiers : playData.prompts.subjects;
-      if ([...DEFAULT_MODIFIERS, ...DEFAULT_SUBJECTS, ...list].some((w) => normalizeName(w) === normalizeName(text))) {
+      if ([...DEFAULT_MODIFIERS, ...DEFAULT_SUBJECTS, ...list.map(promptText)].some((w) => normalizeName(w) === normalizeName(text))) {
         throw new Error(`「${text}」は、すでにお題に入っています。`);
       }
-      list.push(text);
+      list.push({ id: `mock-${Date.now()}`, text, createdByName: "モック表示" });
     } else {
       const data = await playApi({ action: "addPromptWord", slot, text });
       if (!data.prompts) throw new Error("追加結果を受け取れませんでした。画面を開き直して確認してください。");

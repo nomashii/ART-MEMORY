@@ -1,5 +1,5 @@
-// ART MEMORY Activity用 Edge Function（第1段階）
-// Discord OAuth認可コード交換 → 許可リスト照合 → 作品一覧・詳細＋署名付き画像URL
+// ART MEMORY Activity用 Edge Function（第2段階）
+// Discord OAuth認可コード交換 → 許可リスト照合 → 作品一覧・詳細＋署名付き画像URL、お気に入り表示・切り替え
 // 秘密情報はすべてシークレット（環境変数）から読む。コードに書かない。
 // 必要なシークレット:
 //   DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET
@@ -30,6 +30,20 @@ async function rest(path: string) {
   return await res.json();
 }
 
+async function restWrite(path: string, method: string, body?: unknown) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    method,
+    headers: {
+      apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`,
+      "Content-Type": "application/json", Prefer: "return=representation",
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`Supabase ${res.status}`);
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
 async function signedImageUrl(imagePath: string | null) {
   if (!imagePath) return null;
   const res = await fetch(`${SUPABASE_URL}/storage/v1/object/sign/artwork-images/${imagePath}`, {
@@ -42,13 +56,15 @@ async function signedImageUrl(imagePath: string | null) {
   return data.signedURL ? `${SUPABASE_URL}/storage/v1${data.signedURL}` : null;
 }
 
-async function buildArtworks(onlyId?: string) {
-  const [artworks, tags, characters, related, aTags, aChars, aRelated, comments] = await Promise.all([
+async function buildArtworks(userId: string, onlyId?: string) {
+  const [artworks, tags, characters, related, aTags, aChars, aRelated, comments, favorites] = await Promise.all([
     rest(`artworks?select=*&order=seq.asc${onlyId ? `&id=eq.${onlyId}` : ""}`),
     rest("tags?select=id,name"), rest("characters?select=id,name"), rest("related_works?select=id,name"),
     rest("artwork_tags?select=*"), rest("artwork_characters?select=*"), rest("artwork_related_works?select=*"),
     rest("comments?select=*&order=created_at.asc"),
+    rest(`favorites?select=artwork_id&user_id=eq.${encodeURIComponent(userId)}`),
   ]);
+  const favoriteIds = new Set(favorites.map((r: any) => r.artwork_id));
   const nameOf = (rows: any[], id: string) => rows.find((r) => r.id === id)?.name;
   return await Promise.all(artworks.map(async (a: any) => ({
     id: a.id, seq: a.seq, title: a.title, author: a.author,
@@ -57,6 +73,7 @@ async function buildArtworks(onlyId?: string) {
     tags: aTags.filter((r: any) => r.artwork_id === a.id).map((r: any) => nameOf(tags, r.tag_id)).filter(Boolean),
     characters: aChars.filter((r: any) => r.artwork_id === a.id).map((r: any) => nameOf(characters, r.character_id)).filter(Boolean),
     relatedWorks: aRelated.filter((r: any) => r.artwork_id === a.id).map((r: any) => nameOf(related, r.related_work_id)).filter(Boolean),
+    isFavorite: favoriteIds.has(a.id),
     comments: comments.filter((c: any) => c.artwork_id === a.id).map((c: any) => ({ userName: c.user_name, body: c.body })),
   })));
 }
@@ -84,11 +101,28 @@ Deno.serve(async (req) => {
   if (!ALLOWED.has(String(user.id))) return json({ error: "このギャラリーはメンバーだけが見られます" }, 403);
 
   try {
+    if (body.action === "toggleFavorite") {
+      const artworkId = String(body.artworkId || "");
+      if (!artworkId) return json({ error: "作品が指定されていません" }, 400);
+      const existing = await rest(
+        `favorites?select=artwork_id&user_id=eq.${encodeURIComponent(String(user.id))}&artwork_id=eq.${encodeURIComponent(artworkId)}`,
+      );
+      if (existing.length > 0) {
+        await restWrite(
+          `favorites?user_id=eq.${encodeURIComponent(String(user.id))}&artwork_id=eq.${encodeURIComponent(artworkId)}`,
+          "DELETE",
+        );
+        return json({ artworkId, isFavorite: false });
+      }
+      // 作品が存在しない場合は外部キー制約で失敗する（他人のお気に入りには触れない）
+      await restWrite("favorites", "POST", { user_id: String(user.id), artwork_id: artworkId });
+      return json({ artworkId, isFavorite: true });
+    }
     if (body.artworkId) {
-      const [artwork] = await buildArtworks(String(body.artworkId));
+      const [artwork] = await buildArtworks(String(user.id), String(body.artworkId));
       return artwork ? json({ artwork }) : json({ error: "作品が見つかりません" }, 404);
     }
-    return json({ accessToken, user: { id: user.id, username: user.username }, artworks: await buildArtworks() });
+    return json({ accessToken, user: { id: user.id, username: user.username }, artworks: await buildArtworks(String(user.id)) });
   } catch (e) {
     return json({ error: `データ取得に失敗しました: ${(e as Error).message}` }, 502);
   }

@@ -66,3 +66,13 @@ SDK・Edge Function・画像はすべてこのプロキシ経由で読み込み�
 うまくいかない時は、画面の表示と、SupabaseのEdge Functionsログを確認してください。
 Supabase無料プランは約1週間低活動で自動一時停止するので、開けない時は
 まずプロジェクトがPausedになっていないか確認してください。
+
+## 第2段階（絞り込み・検索・お気に入り）の更新手順
+
+Edge Functionも変更されているため、フロントの再デプロイ（mainへのマージで自動）だけでは足りません。
+
+1. Supabaseダッシュボード → Edge Functions → `activity-api` を開く
+2. `supabase/functions/activity-api/index.ts` の中身を全部コピーして貼り直し、デプロイする
+3. Verify JWT が OFF のままか確認する（シークレットの再登録は不要）
+4. DiscordでActivityを開き直し、タイトル検索・作者／元ネタ／キャラクター／タグの絞り込み、
+   「⭐ お気に入りだけ」、詳細画面でのお気に入り追加／解除を確認する

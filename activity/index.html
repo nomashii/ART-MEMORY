@@ -13,6 +13,20 @@
 </header>
 <main>
   <p id="status" class="status">読み込んでいます…</p>
+  <section id="controls" class="controls" hidden>
+    <input id="search" type="search" placeholder="タイトルで検索" aria-label="タイトルで検索">
+    <div class="filter-row">
+      <label>作者<select id="filter-author"><option value="">すべて</option></select></label>
+      <label>元ネタ<select id="filter-related"><option value="">すべて</option></select></label>
+      <label>キャラクター<select id="filter-character"><option value="">すべて</option></select></label>
+      <label>タグ<select id="filter-tag"><option value="">すべて</option></select></label>
+    </div>
+    <div class="filter-row">
+      <button id="filter-favorites" type="button" aria-pressed="false">⭐ お気に入りだけ</button>
+      <button id="filter-clear" type="button">絞り込みをクリア</button>
+      <span id="result-count" class="result-count"></span>
+    </div>
+  </section>
   <section id="gallery" class="gallery" hidden></section>
   <section id="detail" class="detail" hidden>
     <button id="back" type="button">← 一覧へ戻る</button>

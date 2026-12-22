@@ -497,10 +497,11 @@ async function buildDaily(user: any) {
   };
 }
 async function buildPrompts() {
-  const rows = await rest("prompt_words?select=slot,text&order=created_at.asc");
+  const rows = await rest("prompt_words?select=id,slot,text,created_by_name&order=created_at.asc");
+  const word = (r: any) => ({ id: r.id, text: r.text, createdByName: r.created_by_name || null });
   return {
-    modifiers: rows.filter((r: any) => r.slot === "modifier").map((r: any) => r.text),
-    subjects: rows.filter((r: any) => r.slot === "subject").map((r: any) => r.text),
+    modifiers: rows.filter((r: any) => r.slot === "modifier").map(word),
+    subjects: rows.filter((r: any) => r.slot === "subject").map(word),
   };
 }
 async function getPlay(user: any) {
@@ -559,6 +560,21 @@ async function addPromptWord(body: any, user: any) {
   return json({ prompts: await buildPrompts() });
 }
 
+async function deletePromptWord(body: any) {
+  // 3人グループ前提で、許可リストのメンバーなら誰でも消せる（追加者本人でなくても可）。
+  // 初期のお題はコード内（画面側）にあるため、ここでは消えない。
+  const slot = String(body.slot || "");
+  const id = String(body.id || "");
+  if (!["modifier", "subject"].includes(slot)) return json({ error: "お題の枠が不正です" }, 400);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return json({ error: "消すお題が指定されていません。画面を開き直してください" }, 400);
+  }
+  const rows = await rest(`prompt_words?select=id&id=eq.${encodeURIComponent(id)}&slot=eq.${slot}`);
+  if (!rows.length) return json({ error: "そのお題は、すでに消えています。画面を開き直してください" }, 404);
+  await restWrite(`prompt_words?id=eq.${encodeURIComponent(id)}&slot=eq.${slot}`, "DELETE");
+  return json({ prompts: await buildPrompts() });
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
   if (!CLIENT_ID || !CLIENT_SECRET || ALLOWED.size === 0) return json({ error: "サーバー設定が未完了です（シークレットを確認してください）" }, 500);
@@ -593,6 +609,9 @@ Deno.serve(async (req) => {
     }
     if (body.action === "addPromptWord") {
       return await addPromptWord(body, user);
+    }
+    if (body.action === "deletePromptWord") {
+      return await deletePromptWord(body);
     }
     if (body.action === "registerArtwork") {
       return await registerArtwork(body, user);

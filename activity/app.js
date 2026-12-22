@@ -337,7 +337,30 @@ function readFileAsBase64(file) {
     reader.readAsDataURL(file);
   });
 }
+// 登録の再送で作品が重複しないよう、同じ内容の送信では同じ作品IDを使い回す。
+// サーバー側は、そのIDの作品が既にあれば新規登録せず既存の作品を返す。
+let pendingRegisterAttempt = null;
+function newUuid() {
+  if (crypto?.randomUUID) return crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+function registerAttemptId(payload, file) {
+  const fingerprint = JSON.stringify({ payload, file: [file.name, file.size, file.lastModified || 0] });
+  if (!pendingRegisterAttempt || pendingRegisterAttempt.fingerprint !== fingerprint) {
+    pendingRegisterAttempt = { fingerprint, artworkId: newUuid() };
+  }
+  return pendingRegisterAttempt.artworkId;
+}
+function isValidMasters(value) {
+  return !!value && Array.isArray(value.authors) &&
+    ["relatedWorks", "characters", "tags"].every((kind) =>
+      Array.isArray(value[kind]) && value[kind].every((item) => item && item.id && item.name));
+}
 function resetRegisterForm() {
+  pendingRegisterAttempt = null;
   document.getElementById("register-form").reset();
   document.getElementById("reg-preview").hidden = true;
   for (const kind of Object.keys(pendingNew)) pendingNew[kind] = [];
@@ -422,6 +445,7 @@ document.getElementById("register-form").addEventListener("submit", async (ev) =
       statusEl.textContent = "モック表示のため、実データには保存していません。";
       statusEl.hidden = false;
     } else {
+      payload.clientArtworkId = registerAttemptId(payload, file);
       const image = { name: file.name, type: file.type, dataBase64: await readFileAsBase64(file) };
       const res = await fetch(config.apiBase, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -432,9 +456,15 @@ document.getElementById("register-form").addEventListener("submit", async (ev) =
         const candidates = (data.candidates || []).map((c) => `${c.type}「${c.name}」`).join("、");
         throw new Error((data.error || data.message || "登録に失敗しました") + (candidates ? `（似た候補：${candidates}）` : ""));
       }
+      // 登録対応前のEdge Functionは registerArtwork を知らず、作品一覧を200で返す。
+      // その場合 data.artwork が無いので、undefined の .id を読まずに理由を出す。
+      // この形のレスポンスではサーバー側で登録処理自体が動いていない。
+      if (!data?.artwork?.id) {
+        throw new Error("登録結果を受け取れませんでした。サーバー側（SupabaseのEdge Function「activity-api」）が登録対応版に更新されていない可能性があります。貼り直し・再デプロイを確認し、作品一覧に増えていないことを見てから、同じ内容でもう一度登録してください。同じ内容の再送では作品は重複しません。");
+      }
       artwork = data.artwork;
-      if (data.masters) masters = data.masters;
-      const existingIndex = artworks.findIndex((a) => a.id === artwork.id);
+      if (isValidMasters(data.masters)) masters = data.masters;
+      const existingIndex = artworks.findIndex((a) => a?.id === artwork.id);
       if (existingIndex >= 0) artworks[existingIndex] = artwork; else artworks.push(artwork);
       artworks.sort((a, b) => (a.seq || 0) - (b.seq || 0));
     }
@@ -443,7 +473,7 @@ document.getElementById("register-form").addEventListener("submit", async (ev) =
     regComment.textContent = "作品を登録しました。大切に預かりますね。";
     await showDetail(artwork.id);
   } catch (e) {
-    fail(e.message);
+    fail(e?.message || "登録に失敗しました。作品一覧に増えていないことを確認してから、もう一度お試しください。");
   } finally {
     submit.disabled = false;
     submit.textContent = "登録する";

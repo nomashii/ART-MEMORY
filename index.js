@@ -44,6 +44,12 @@ const {
     backupAllDataFiles
 } = require('./data-store').createDataStore(__dirname);
 
+// AI雑談（Gemini）。キーは .env の GEMINI_API_KEY、モデルは
+// 任意で GEMINI_MODEL。未設定・失敗時は null が返り、従来の
+// 「聞き取れませんでした」＋メニューボタン案内に戻る。
+const { createShinoAiChat } = require('./shino-ai');
+const shinoAiChat = createShinoAiChat();
+
 
 // メッセージ・ボタン操作を1つずつ順番に処理し、
 // 同時操作で読み込み→保存が競合して変更が消えるのを防ぐ
@@ -8198,6 +8204,8 @@ const keyword = extractArtworkKeyword(commandText) ||
     // 志乃に呼びかけたのに、どの命令にも当てはまらなかった場合
     // 無反応にせず、メニューボタン付きで案内する。
     // 候補選択・確認・入力の待機中は、そちらの返信を優先して出さない。
+    // ここに来るのは従来ルール（コマンド・隠し返答）をすべて
+    // 通過した呼びかけだけなので、既存コマンドが常に優先される。
     if (shinoMatch && !hasPendingInteraction(userId)) {
         // 隠し返答（挨拶・お礼・日常の呼びかけ）
         const hiddenReply = findShinoHiddenReply(
@@ -8207,6 +8215,38 @@ const keyword = extractArtworkKeyword(commandText) ||
         if (hiddenReply) {
             await message.reply(hiddenReply);
             return;
+        }
+
+        // AI雑談（Gemini）。テキストだけを送り、画像付きの
+        // メッセージでは使わない。キー未設定・無料枠切れ・
+        // API停止時は null が返り、下の従来案内に戻る。
+        // 操作らしい依頼（kind: 'operation'）は実行せず、
+        // メニューボタン付きで案内する。
+        if (!message.attachments.first()) {
+            if (message.channel &&
+                typeof message.channel.sendTyping === 'function') {
+                await message.channel.sendTyping().catch(() => {});
+            }
+
+            const aiResult = await shinoAiChat(
+                userId,
+                calledCommand
+            ).catch(() => null);
+
+            if (aiResult && aiResult.kind === 'operation') {
+                await message.reply(createMenuMessage(aiResult.reply));
+                return;
+            }
+
+            if (aiResult &&
+                (aiResult.kind === 'chat' ||
+                    aiResult.kind === 'unsafe')) {
+                await message.reply({
+                    content: aiResult.reply,
+                    allowedMentions: { parse: [] }
+                });
+                return;
+            }
         }
 
         await message.reply(createMenuMessage(

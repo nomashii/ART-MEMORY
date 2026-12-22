@@ -1,0 +1,60 @@
+# ART MEMORY Activity セットアップ手順（第1段階）
+
+Discord内で作品ギャラリーを開けるようにするための、1回だけの準備です。
+秘密の値（Client Secretなど）はチャットやGitHubに貼らないでください。
+
+## 0. 見た目だけ先に確認する（任意）
+
+`activity/index.html` をブラウザで開くか、末尾に `?mock=1` を付けると
+モックデータでギャラリーと詳細の見た目を確認できます。
+
+## 1. Discord Developer Portal
+
+Botと同じアプリケーションを開きます。
+
+1. 左メニュー **Activities → Settings** で **Enable Activities** をオン
+   （Entry Pointコマンド「Launch」が自動で作られます）
+2. **Supported Platforms** で使うもの（Web／iOS／Android）にチェック
+3. **OAuth2 → Redirects** に `https://127.0.0.1` を追加
+4. **General Information** の **Application ID** を控える
+   （`activity/config.js` の `discordClientId` に入れる公開情報です）
+5. **OAuth2** の **Client Secret** を控える（後でSupabaseのシークレットへ。公開しない）
+
+## 2. Cloudflare Pages（フロント配信）
+
+1. Cloudflareアカウントを作成し、**Workers & Pages → Create → Pages → Connect to Git**
+2. このリポジトリを選び、ビルド設定は「なし（静的）」、
+   出力ディレクトリ／ルートは `activity` フォルダを指定
+3. デプロイされたURL（`〇〇.pages.dev`）を控える
+
+## 3. Supabase Edge Function
+
+1. Supabaseダッシュボード → **Edge Functions** → 新規作成し、
+   名前を `activity-api` にして `supabase/functions/activity-api/index.ts` の中身を貼ってデプロイ
+   （Supabase CLIが使える場合は `supabase functions deploy activity-api` でも可）
+2. **Edge Functions → Secrets**（または Settings → Edge Functions）に登録:
+   - `DISCORD_CLIENT_ID` = Application ID
+   - `DISCORD_CLIENT_SECRET` = Client Secret
+   - `ALLOWED_DISCORD_USER_IDS` = 3人のDiscordユーザーIDをカンマ区切り
+     （IDはDiscordの設定→詳細設定→開発者モードをオンにして、名前を右クリック→「ユーザーIDをコピー」）
+
+## 4. URL Mappings（Discord Developer Portal）
+
+**Activities → URL Mappings** に登録します。
+
+| Prefix | Target |
+|---|---|
+| `/` | Cloudflare Pagesのホスト（例 `〇〇.pages.dev`） |
+| `/supabase` | Supabaseのホスト（例 `〇〇.supabase.co`） |
+
+画像（署名付きURL）が表示されない場合は、まずこの設定を確認してください。
+
+## 5. 動作確認
+
+1. Discordのボイスチャンネル等からアクティビティ（Launch）でART MEMORYを開く
+2. 作品一覧がカード表示され、押すと詳細（画像・タグ・コメント）が見える
+3. 許可リストに入っていないアカウントでは「メンバーだけが見られます」になる
+
+うまくいかない時は、画面の表示と、SupabaseのEdge Functionsログを確認してください。
+Supabase無料プランは約1週間低活動で自動一時停止するので、開けない時は
+まずプロジェクトがPausedになっていないか確認してください。

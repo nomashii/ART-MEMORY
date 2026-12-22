@@ -165,3 +165,41 @@ alter default privileges in schema public
     grant all on tables to service_role;
 alter default privileges in schema public
     grant usage, select on sequences to service_role;
+
+-- ============================================================
+-- 様々な遊び（今日の一枚＋お題ルーレット）用テーブル
+-- このファイル全体を再実行しても既存データは消えません。
+-- ============================================================
+
+-- 今日の一枚の回答（1人1日1回、変更不可）
+create table if not exists public.daily_quiz_answers (
+    quiz_date date not null,
+    user_id text not null,
+    user_name text,
+    artwork_id uuid not null
+        references public.artworks(id) on delete cascade,
+    guessed_author text not null,
+    is_correct boolean not null,
+    created_at timestamptz not null default now(),
+    primary key (quiz_date, user_id)
+);
+
+-- お題ルーレットの言葉（○○な△△の2枠、誰でも追加できる）
+create table if not exists public.prompt_words (
+    id uuid primary key,
+    slot text not null check (slot in ('modifier', 'subject')),
+    text text not null,
+    created_by_id text,
+    created_by_name text,
+    created_at timestamptz not null default now()
+);
+create unique index if not exists prompt_words_slot_text_idx
+    on public.prompt_words (slot, lower(text));
+
+alter table public.daily_quiz_answers enable row level security;
+alter table public.prompt_words enable row level security;
+
+grant all on table
+    public.daily_quiz_answers,
+    public.prompt_words
+to service_role;

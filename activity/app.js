@@ -1,5 +1,5 @@
 // ART MEMORY Activity 和風デザイン: 縁側ホーム＋登録・閲覧・詳細（検索・絞り込み・お気に入り維持）
-// 登録は既存マスタ選択を基本にし、新規作成は明示操作＋似た名前の確認を挟む（表記ゆれ防止）。遊びは準備中。
+// 登録は既存マスタ選択を基本にし、新規作成は明示操作＋似た名前の確認を挟む（表記ゆれ防止）。遊びは今日の一枚＋お題ルーレット枠。
 // - Discord内: Embedded App SDKで認可コード取得 → Edge Functionで許可リスト照合＋データ取得
 // - Discord外 / ?mock=1 / Client ID未設定: モックデータで見た目確認（お気に入りは画面内だけで切り替え）
 const config = window.ART_MEMORY_CONFIG || {};
@@ -22,6 +22,7 @@ function showView(name) {
   for (const [key, el] of Object.entries(views)) el.hidden = key !== name;
   if (name === "home") document.getElementById("home-comment").textContent = HOME_COMMENTS[Math.floor(Math.random() * HOME_COMMENTS.length)];
   if (name === "browse") renderGallery();
+  if (name === "play") loadPlay();
 }
 document.querySelectorAll("[data-go]").forEach((el) => el.addEventListener("click", () => showView(el.dataset.go)));
 // 登録フォーム: 進捗に合わせて志乃の吹き出しを変える
@@ -544,6 +545,224 @@ document.getElementById("filter-clear").addEventListener("click", () => {
   favoritesBtn.setAttribute("aria-pressed", "false");
   favoritesBtn.classList.remove("active");
   renderGallery();
+});
+
+// ===== 様々な遊び（今日の一枚＋お題ルーレット枠） =====
+// 回答とお題の追加はEdge Function経由で保存する。未対応版・テーブル未作成でも
+// ギャラリー自体は開けるよう、遊び画面を開いた時だけ読み込む。
+const playComment = document.getElementById("play-comment");
+const playError = document.getElementById("play-error");
+let playData = null;
+let playLoaded = false;
+let currentPalette = [];
+const DEFAULT_MODIFIERS = ["眠そうな", "夕焼け色の", "雨上がりの", "秘密を抱えた", "お菓子が大好きな", "星空を見上げる", "少しだけ怒った", "春風みたいな"];
+const DEFAULT_SUBJECTS = ["縁側の猫", "図書館の少女", "旅する画家", "紫陽花の妖精", "放課後の教室", "海辺の灯台", "和服の剣士", "小さな喫茶店"];
+const POSES = ["見上げる構図で", "振り返る瞬間を", "横顔を大きく", "背中越しに景色を入れて", "俯瞰（上から）で", "あおり（下から）で", "手を伸ばすポーズで", "座ってくつろぐ姿を", "走り出す一瞬を", "二人並んで座る姿を", "窓の光を背に受けて", "アップと引きの対比で"];
+function playFail(message) {
+  playError.textContent = message;
+  playError.hidden = false;
+}
+function jstDateString(offsetDays = 0) {
+  const now = new Date(Date.now() + 9 * 3600 * 1000 + offsetDays * 86400 * 1000);
+  return now.toISOString().slice(0, 10);
+}
+function hashString(text) {
+  let h = 2166136261;
+  for (const ch of text) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+// 日付で決まる出題（全員同じ）。前日と同じ作品にならないようずらす。
+function dailyIndex(dateStr, count, depth = 0) {
+  if (count <= 1) return 0;
+  let idx = hashString(dateStr) % count;
+  if (depth < 30) {
+    const prev = new Date(`${dateStr}T00:00:00Z`);
+    prev.setUTCDate(prev.getUTCDate() - 1);
+    if (idx === dailyIndex(prev.toISOString().slice(0, 10), count, depth + 1)) idx = (idx + 1) % count;
+  }
+  return idx;
+}
+function mockPlayData() {
+  const sorted = [...artworks].sort((a, b) => (a.seq || 0) - (b.seq || 0));
+  const date = jstDateString();
+  const artwork = sorted.length ? sorted[dailyIndex(date, sorted.length)] : null;
+  return {
+    daily: artwork ? {
+      date,
+      artwork: { id: artwork.id, seq: artwork.seq, imageUrl: artwork.imageUrl },
+      choices: uniqueSorted(artworks.map((a) => a.author)),
+      myAnswer: null, answers: [], answeredCount: 0, memberCount: 3,
+      correctAuthor: null, title: null, _mockAuthor: artwork.author, _mockTitle: artwork.title,
+    } : null,
+    prompts: { modifiers: [], subjects: [] },
+    myArtworks: artworks.filter((a) => a.author === "作者A")
+      .map((a) => ({ id: a.id, seq: a.seq, title: a.title, imageUrl: a.imageUrl })),
+  };
+}
+async function playApi(payload) {
+  const res = await fetch(config.apiBase, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ accessToken, ...payload }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || data.message || "遊びの読み込みに失敗しました");
+  return data;
+}
+async function loadPlay(force = false) {
+  if (playLoaded && !force) { renderPlay(); return; }
+  playError.hidden = true;
+  try {
+    if (!accessToken) {
+      if (!playData) playData = mockPlayData();
+    } else {
+      const data = await playApi({ action: "getPlay" });
+      if (!("daily" in data) || !data.prompts) {
+        throw new Error("サーバー側（SupabaseのEdge Function「activity-api」）が遊び対応版に更新されていない可能性があります。SQLの実行と貼り直し・再デプロイを確認してください。");
+      }
+      playData = data;
+    }
+    playLoaded = true;
+    renderPlay();
+  } catch (e) {
+    document.getElementById("daily-body").innerHTML = "<p>今日の一枚を読み込めませんでした。</p>";
+    playFail(e?.message || "遊びの読み込みに失敗しました");
+  }
+}
+function renderPlay() {
+  if (!playData) return;
+  renderDaily();
+  const m = playData.prompts?.modifiers || [], sub = playData.prompts?.subjects || [];
+  document.getElementById("prompt-count").textContent =
+    `みんなが足したお題：○○ ${m.length}件／△△ ${sub.length}件（初期のお題と合わせて引きます）`;
+}
+function renderDaily() {
+  const body = document.getElementById("daily-body");
+  const daily = playData.daily;
+  if (!daily?.artwork) {
+    body.innerHTML = "<p>出題できる作品がまだありません。作品が登録されると、ここに出題されます。</p>";
+    return;
+  }
+  const mine = daily.myAnswer;
+  body.innerHTML = `
+    <p class="note">${esc(daily.date)} の出題（回答 ${daily.answeredCount} / ${daily.memberCount} 人）</p>
+    ${daily.artwork.imageUrl ? `<img class="daily-img" src="${esc(proxiedImageUrl(daily.artwork.imageUrl))}" alt="今日の一枚">` : `<p class="no-image">NO IMAGE</p>`}
+    ${mine ? `
+      <p>${mine.isCorrect ? "正解です。よく覚えていらっしゃいますね。" : "残念、不正解でした。"}正解は「${esc(daily.correctAuthor || "")}」さん${daily.title ? `の『${esc(daily.title)}』` : ""}です。</p>
+      <p class="note">あなたの回答：「${esc(mine.guessedAuthor)}」（その日の回答は変更できません）</p>`
+    : `<p>この作品を描かれたのは、どなたでしょう？</p>
+      <div class="daily-choices">${daily.choices.map((name) =>
+        `<button type="button" data-daily-choice="${esc(name)}">${esc(name)}</button>`).join("")}</div>`}
+    ${daily.answers?.length ? `<h4>みんなの回答</h4><ul class="daily-answers">${daily.answers.map((a) =>
+      `<li>${esc(a.userName || "メンバー")}${a.isMe ? "（あなた）" : ""}：「${esc(a.guessedAuthor)}」${a.isCorrect ? "○" : "×"}</li>`).join("")}</ul>`
+    : `<p class="note">まだ誰も答えていません。</p>`}`;
+  body.querySelectorAll("[data-daily-choice]").forEach((btn) =>
+    btn.addEventListener("click", () => answerDaily(btn.dataset.dailyChoice, btn)));
+}
+async function answerDaily(guessedAuthor, btn) {
+  playError.hidden = true;
+  btn.disabled = true;
+  try {
+    if (!accessToken) {
+      const daily = playData.daily;
+      const isCorrect = guessedAuthor === daily._mockAuthor;
+      daily.myAnswer = { guessedAuthor, isCorrect };
+      daily.correctAuthor = daily._mockAuthor;
+      daily.title = daily._mockTitle;
+      daily.answers = [{ userName: "モック表示", guessedAuthor, isCorrect, isMe: true }];
+      daily.answeredCount = 1;
+    } else {
+      const data = await playApi({ action: "answerDaily", guessedAuthor });
+      if (!data.daily) throw new Error("回答結果を受け取れませんでした。画面を開き直して確認してください。");
+      playData.daily = data.daily;
+    }
+    playComment.textContent = playData.daily.myAnswer?.isCorrect
+      ? "正解です。作品も、作った方のことも、よく覚えていらっしゃいますね。"
+      : "惜しかったですね。また明日、別の作品でお会いしましょう。";
+    renderDaily();
+  } catch (e) {
+    btn.disabled = false;
+    playFail(e?.message || "回答に失敗しました");
+  }
+}
+function drawFrom(list) { return list[Math.floor(Math.random() * list.length)]; }
+document.getElementById("theme-draw").addEventListener("click", () => {
+  const modifiers = [...DEFAULT_MODIFIERS, ...(playData?.prompts?.modifiers || [])];
+  const subjects = [...DEFAULT_SUBJECTS, ...(playData?.prompts?.subjects || [])];
+  document.getElementById("theme-result").textContent = `${drawFrom(modifiers)}${drawFrom(subjects)}`;
+  playComment.textContent = "お題を引いてまいりました。どんな作品になるのでしょうね。";
+});
+async function addPromptWord(slot, inputId) {
+  const input = document.getElementById(inputId);
+  const text = cleanName(input.value);
+  playError.hidden = true;
+  if (!text) { playFail("お題の言葉を入力してください。"); input.focus(); return; }
+  try {
+    if (!accessToken) {
+      const list = slot === "modifier" ? playData.prompts.modifiers : playData.prompts.subjects;
+      if ([...DEFAULT_MODIFIERS, ...DEFAULT_SUBJECTS, ...list].some((w) => normalizeName(w) === normalizeName(text))) {
+        throw new Error(`「${text}」は、すでにお題に入っています。`);
+      }
+      list.push(text);
+    } else {
+      const data = await playApi({ action: "addPromptWord", slot, text });
+      if (!data.prompts) throw new Error("追加結果を受け取れませんでした。画面を開き直して確認してください。");
+      playData.prompts = data.prompts;
+    }
+    input.value = "";
+    playComment.textContent = `「${text}」を覚えました。次に引くのが楽しみですね。`;
+    renderPlay();
+  } catch (e) {
+    playFail(e?.message || "お題の追加に失敗しました");
+  }
+}
+document.getElementById("prompt-modifier-add").addEventListener("click", () => addPromptWord("modifier", "prompt-modifier"));
+document.getElementById("prompt-subject-add").addEventListener("click", () => addPromptWord("subject", "prompt-subject"));
+function hslToHex(h, s, l) {
+  const f = (n) => {
+    const k = (n + h / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    const c = l - a * Math.max(-1, Math.min(k - 3, Math.min(9 - k, 1)));
+    return Math.round(255 * c).toString(16).padStart(2, "0");
+  };
+  return `#${f(0)}${f(8)}${f(4)}`.toUpperCase();
+}
+document.getElementById("palette-draw").addEventListener("click", () => {
+  const base = Math.floor(Math.random() * 360);
+  const offsets = [0, 35, 80, 180, 215];
+  currentPalette = offsets.map((off, i) =>
+    hslToHex((base + off + Math.floor(Math.random() * 21) - 10 + 360) % 360,
+      0.45 + Math.random() * 0.3, [0.32, 0.5, 0.68, 0.45, 0.78][i]));
+  document.getElementById("palette-result").innerHTML =
+    currentPalette.map((hex) => `<span style="background:${hex}" title="${hex}"></span>`).join("");
+  document.getElementById("palette-hex").textContent = currentPalette.join(" / ");
+  playComment.textContent = "この色の組み合わせはいかがでしょう。";
+});
+document.getElementById("palette-copy").addEventListener("click", async () => {
+  if (!currentPalette.length) { playFail("先に色を引いてください。"); return; }
+  try {
+    await navigator.clipboard.writeText(currentPalette.join(", "));
+    playComment.textContent = "色コードを写しましたよ。";
+  } catch {
+    playFail(`コピーできませんでした。色コードはこちらです：${currentPalette.join(", ")}`);
+  }
+});
+document.getElementById("pose-draw").addEventListener("click", () => {
+  document.getElementById("pose-result").textContent = drawFrom(POSES);
+  playComment.textContent = "構図のご提案です。無理のない範囲でどうぞ。";
+});
+document.getElementById("remake-draw").addEventListener("click", () => {
+  const mine = playData?.myArtworks || [];
+  const box = document.getElementById("remake-result");
+  if (!mine.length) {
+    box.innerHTML = `<p class="roulette-result">あなたの過去作品がまだ見つかりませんでした。</p>`;
+    playComment.textContent = "作品を登録なさると、ここで引けるようになりますよ。";
+    return;
+  }
+  const artwork = drawFrom(mine);
+  box.innerHTML = `
+    ${artwork.imageUrl ? `<img class="remake-img" src="${esc(proxiedImageUrl(artwork.imageUrl))}" alt="">` : ""}
+    <p class="roulette-result">『${esc(artwork.title)}』を、今描き直したらどうなるでしょう？</p>`;
+  playComment.textContent = "昔の作品も、大切な記録です。今のあなたなら、どう描かれますか？";
 });
 
 async function init() {

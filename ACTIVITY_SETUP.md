@@ -37,6 +37,9 @@ Botと同じアプリケーションを開きます。
    - `DISCORD_CLIENT_SECRET` = Client Secret
    - `ALLOWED_DISCORD_USER_IDS` = 3人のDiscordユーザーIDをカンマ区切り
      （IDはDiscordの設定→詳細設定→開発者モードをオンにして、名前を右クリック→「ユーザーIDをコピー」）
+3. `activity-api` の詳細で **Verify JWT** を **OFF** にする
+   （フロントはSupabaseのJWTを付けずに呼ぶため、ONのままだと401になります。
+   関数の中でDiscord認証＋許可リスト照合をしているので、この関数だけOFFで大丈夫です）
 
 ## 4. URL Mappings（Discord Developer Portal）
 
@@ -44,8 +47,13 @@ Botと同じアプリケーションを開きます。
 
 | Prefix | Target |
 |---|---|
-| `/` | Cloudflare Pagesのホスト（例 `〇〇.pages.dev`） |
+| `/unpkg` | `unpkg.com` |
 | `/supabase` | Supabaseのホスト（例 `〇〇.supabase.co`） |
+| `/` | Cloudflare Pagesのホスト（例 `〇〇.pages.dev`） |
+
+`/unpkg` と `/supabase` は `/` より前に置いてください。
+Discord内では外部URLへの直接通信がCSPで弾かれるため、
+SDK・Edge Function・画像はすべてこのプロキシ経由で読み込みます。
 
 画像（署名付きURL）が表示されない場合は、まずこの設定を確認してください。
 

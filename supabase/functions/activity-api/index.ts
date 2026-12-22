@@ -3,6 +3,8 @@
 // お気に入り表示・切り替え、作品登録（既存マスタ選択＋似た名前の確認で表記ゆれ防止）、
 // 様々な遊び（今日の一枚の回答保存・お題ルーレットのお題追加。保存先は
 // daily_quiz_answers / prompt_words テーブル。未作成の場合は遊び画面だけエラーになる）
+// 背景音楽（BGM）は公開リポジトリに音源を置かず、非公開Storage
+// artwork-images バケットの bgm/n72.mp3 を署名付きURLで返す（無ければ null）。
 // 秘密情報はすべてシークレット（環境変数）から読む。コードに書かない。
 // 必要なシークレット:
 //   DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET
@@ -47,16 +49,26 @@ async function restWrite(path: string, method: string, body?: unknown) {
   return text ? JSON.parse(text) : null;
 }
 
-async function signedImageUrl(imagePath: string | null) {
-  if (!imagePath) return null;
-  const res = await fetch(`${SUPABASE_URL}/storage/v1/object/sign/artwork-images/${imagePath}`, {
+async function signedStorageUrl(path: string | null, expiresIn = 3600) {
+  if (!path) return null;
+  const res = await fetch(`${SUPABASE_URL}/storage/v1/object/sign/artwork-images/${path}`, {
     method: "POST",
     headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ expiresIn: 3600 }),
+    body: JSON.stringify({ expiresIn }),
   });
   if (!res.ok) return null;
   const data = await res.json();
   return data.signedURL ? `${SUPABASE_URL}/storage/v1${data.signedURL}` : null;
+}
+async function signedImageUrl(imagePath: string | null) {
+  return await signedStorageUrl(imagePath);
+}
+// BGM音源は公開リポジトリに入れない（再配布回避）。非公開Storageの
+// artwork-images バケット内 bgm/n72.mp3 を、許可リスト照合済みの人にだけ
+// 署名付きURL（6時間）で返す。未アップロードなら null（画面は案内表示）。
+const BGM_PATH = "bgm/n72.mp3";
+async function bgmUrl() {
+  return await signedStorageUrl(BGM_PATH, 6 * 3600).catch(() => null);
 }
 
 
@@ -570,6 +582,9 @@ Deno.serve(async (req) => {
   if (!ALLOWED.has(String(user.id))) return json({ error: "このギャラリーはメンバーだけが見られます" }, 403);
 
   try {
+    if (body.action === "getBgm") {
+      return json({ bgmUrl: await bgmUrl() });
+    }
     if (body.action === "getPlay") {
       return await getPlay(user);
     }
@@ -603,7 +618,7 @@ Deno.serve(async (req) => {
       const [artwork] = await buildArtworks(String(user.id), String(body.artworkId));
       return artwork ? json({ artwork }) : json({ error: "作品が見つかりません" }, 404);
     }
-    return json({ accessToken, user: { id: user.id, username: user.username }, artworks: await buildArtworks(String(user.id)), masters: await buildMasters() });
+    return json({ accessToken, user: { id: user.id, username: user.username }, artworks: await buildArtworks(String(user.id)), masters: await buildMasters(), bgmUrl: await bgmUrl() });
   } catch (e) {
     return json({ error: `処理に失敗しました: ${(e as Error).message}` }, 502);
   }

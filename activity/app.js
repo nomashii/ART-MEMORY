@@ -1,4 +1,5 @@
-// ART MEMORY Activity 第2段階: ギャラリー＋絞り込み・検索・お気に入り
+// ART MEMORY Activity 和風デザイン: 縁側ホーム＋閲覧・詳細（検索・絞り込み・お気に入り維持）
+// 登録は画面の入口とフォーム見た目まで（実登録は次段階）、遊びは準備中、詳細の志乃コメントは定型文（AI総評は将来）
 // - Discord内: Embedded App SDKで認可コード取得 → Edge Functionで許可リスト照合＋データ取得
 // - Discord外 / ?mock=1 / Client ID未設定: モックデータで見た目確認（お気に入りは画面内だけで切り替え）
 const config = window.ART_MEMORY_CONFIG || {};
@@ -10,6 +11,30 @@ const detailBody = document.getElementById("detail-body");
 const searchEl = document.getElementById("search");
 const resultCountEl = document.getElementById("result-count");
 const favoritesBtn = document.getElementById("filter-favorites");
+const views = { home: document.getElementById("view-home"), register: document.getElementById("view-register"), browse: document.getElementById("view-browse"), play: document.getElementById("view-play"), detail: detailEl };
+const HOME_COMMENTS = [
+  "いらっしゃいませ。今日はどの作品に会いに来られましたか？",
+  "作品だけでなく、その作品を作った人のことも、きちんと覚えておりますよ。",
+  "縁側で少し休んでいかれませんか。お茶と、甘いものもございます。",
+  "新しい作品も、昔の作品も、ここでいつでも見返せますよ。",
+];
+function showView(name) {
+  for (const [key, el] of Object.entries(views)) el.hidden = key !== name;
+  if (name === "home") document.getElementById("home-comment").textContent = HOME_COMMENTS[Math.floor(Math.random() * HOME_COMMENTS.length)];
+  if (name === "browse") renderGallery();
+}
+document.querySelectorAll("[data-go]").forEach((el) => el.addEventListener("click", () => showView(el.dataset.go)));
+// 登録フォーム: 進捗に合わせて志乃の吹き出しを変える（実登録は次段階）
+const regComment = document.getElementById("register-comment");
+const regMessages = { "reg-image": "どのような作品を登録なされますか？", "reg-title": "題名を教えてくださいね。", "reg-author": "描かれた方のお名前も、大切に覚えます。", "reg-related": "元になった作品があれば、教えてください。", "reg-characters": "描かれている方々のお名前ですね。", "reg-tags": "探しやすいよう、目印を付けましょう。", "reg-description": "作品への思いも、添えられますよ。" };
+for (const [id, msg] of Object.entries(regMessages)) document.getElementById(id).addEventListener("focus", () => { regComment.textContent = msg; });
+document.getElementById("reg-image").addEventListener("change", (ev) => {
+  const file = ev.target.files[0]; const img = document.getElementById("reg-preview");
+  if (!file) { img.hidden = true; return; }
+  img.src = URL.createObjectURL(file); img.hidden = false;
+  regComment.textContent = "拝見しました。題名を教えてくださいね。";
+});
+document.getElementById("register-form").addEventListener("submit", (ev) => ev.preventDefault());
 const filterEls = {
   author: document.getElementById("filter-author"),
   related: document.getElementById("filter-related"),
@@ -71,7 +96,7 @@ function filteredArtworks() {
 }
 
 function renderGallery() {
-  statusEl.hidden = true; detailEl.hidden = true;
+  statusEl.hidden = true;
   controlsEl.hidden = false; galleryEl.hidden = false;
   const list = filteredArtworks();
   resultCountEl.textContent = `${list.length} / ${artworks.length} 件`;
@@ -109,7 +134,10 @@ async function showDetail(id) {
     } catch { /* 一覧のデータで表示を続ける */ }
   }
   if (!a) return;
-  controlsEl.hidden = true; galleryEl.hidden = true; detailEl.hidden = false;
+  showView("detail");
+  document.getElementById("detail-comment").textContent = a.description
+    ? "この作品のことも、作った方のことも、きちんと覚えておりますよ。"
+    : "大切に預かっている作品です。ゆっくりご覧くださいね。";
   const renderDetail = () => {
     detailBody.innerHTML = `
     <h2>${esc(a.seq)}. ${esc(a.title)}</h2>
@@ -129,7 +157,7 @@ async function showDetail(id) {
   };
   renderDetail();
 }
-document.getElementById("back").addEventListener("click", renderGallery);
+document.getElementById("back").addEventListener("click", () => showView("browse"));
 searchEl.addEventListener("input", renderGallery);
 Object.values(filterEls).forEach((el) => el.addEventListener("change", renderGallery));
 favoritesBtn.addEventListener("click", () => {
@@ -151,7 +179,7 @@ async function init() {
   const mock = new URLSearchParams(location.search).has("mock") || !config.discordClientId;
   if (mock) {
     artworks = MOCK.map((a) => ({ ...a }));
-    fillFilterOptions(); renderGallery();
+    fillFilterOptions(); showView("home");
     statusEl.textContent = "モック表示中（Discord内では実データになります）"; statusEl.hidden = false;
     return;
   }
@@ -167,7 +195,7 @@ async function init() {
     await sdk.commands.authenticate({ access_token: accessToken });
     artworks = data.artworks || [];
     fillFilterOptions();
-    renderGallery();
+    showView("home");
   } catch (e) {
     statusEl.textContent = `開けませんでした: ${e.message}（許可リストに入っているか、セットアップ手順を確認してください）`;
   }

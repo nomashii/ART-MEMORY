@@ -7,30 +7,101 @@
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
+<div class="engawa" aria-hidden="true"><div class="garden"></div><div class="floor"></div></div>
 <header class="header">
   <h1>ART MEMORY</h1>
-  <p class="subtitle">作品ギャラリー</p>
+  <p class="subtitle">作品と、作った人のことを覚えている場所</p>
 </header>
 <main>
   <p id="status" class="status">読み込んでいます…</p>
-  <section id="controls" class="controls" hidden>
-    <input id="search" type="search" placeholder="タイトルで検索" aria-label="タイトルで検索">
-    <div class="filter-row">
-      <label>作者<select id="filter-author"><option value="">すべて</option></select></label>
-      <label>元ネタ<select id="filter-related"><option value="">すべて</option></select></label>
-      <label>キャラクター<select id="filter-character"><option value="">すべて</option></select></label>
-      <label>タグ<select id="filter-tag"><option value="">すべて</option></select></label>
+
+  <!-- ホーム -->
+  <section id="view-home" class="view" hidden>
+    <div class="shino-row">
+      <!-- 志乃の立ち絵: 透過PNGができたら下の div を <img class="shino-img" src="./shino.png" alt="琴真志乃"> に差し替える -->
+      <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+      <p class="speech" id="home-comment"></p>
     </div>
-    <div class="filter-row">
-      <button id="filter-favorites" type="button" aria-pressed="false">⭐ お気に入りだけ</button>
-      <button id="filter-clear" type="button">絞り込みをクリア</button>
-      <span id="result-count" class="result-count"></span>
+    <nav class="scroll-menu" aria-label="入口">
+      <button class="scroll" type="button" data-go="register"><span>作品を登録</span></button>
+      <button class="scroll" type="button" data-go="browse"><span>作品を閲覧</span></button>
+      <button class="scroll" type="button" data-go="play"><span>様々な遊び</span></button>
+    </nav>
+  </section>
+
+  <!-- 登録（見た目まで。実登録は次段階） -->
+  <section id="view-register" class="view" hidden>
+    <button class="back" type="button" data-go="home">← 縁側へ戻る</button>
+    <div class="shino-row small">
+      <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span></div>
+      <p class="speech" id="register-comment">どのような作品を登録なされますか？</p>
+    </div>
+    <form id="register-form" class="scroll-panel">
+      <h2>作品を登録</h2>
+      <label>画像<input id="reg-image" type="file" accept="image/*"></label>
+      <img id="reg-preview" class="reg-preview" alt="" hidden>
+      <fieldset><legend>種別</legend>
+        <label class="inline"><input type="radio" name="reg-kind" value="オリジナル" checked> オリジナル</label>
+        <label class="inline"><input type="radio" name="reg-kind" value="ファンアート"> ファンアート</label>
+      </fieldset>
+      <label>タイトル<input id="reg-title" type="text" placeholder="作品のタイトル"></label>
+      <label>作者<input id="reg-author" type="text" placeholder="作者名"></label>
+      <label>元ネタ（任意）<input id="reg-related" type="text" placeholder="ファンアートの場合など"></label>
+      <label>キャラクター（任意）<input id="reg-characters" type="text" placeholder="複数ある場合は読点で区切る"></label>
+      <label>タグ（任意）<input id="reg-tags" type="text" placeholder="複数ある場合は読点で区切る"></label>
+      <label>紹介文（任意）<textarea id="reg-description" rows="3"></textarea></label>
+      <p class="note">Activityからの実登録は次段階でつなぎます。今はBotで「しの、メニュー」から登録できます。</p>
+      <button type="submit" disabled>登録する（次段階で有効化）</button>
+    </form>
+  </section>
+
+  <!-- 閲覧 -->
+  <section id="view-browse" class="view" hidden>
+    <button class="back" type="button" data-go="home">← 縁側へ戻る</button>
+    <div class="shino-row small">
+      <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span></div>
+      <p class="speech">どちらを閲覧しますか？</p>
+    </div>
+    <div class="scroll-panel">
+      <section id="controls" class="controls" hidden>
+        <input id="search" type="search" placeholder="タイトルで検索" aria-label="タイトルで検索">
+        <div class="filter-row">
+          <label>作者<select id="filter-author"><option value="">すべて</option></select></label>
+          <label>元ネタ<select id="filter-related"><option value="">すべて</option></select></label>
+          <label>キャラクター<select id="filter-character"><option value="">すべて</option></select></label>
+          <label>タグ<select id="filter-tag"><option value="">すべて</option></select></label>
+        </div>
+        <div class="filter-row">
+          <button id="filter-favorites" type="button" aria-pressed="false">⭐ お気に入りだけ</button>
+          <button id="filter-clear" type="button">絞り込みをクリア</button>
+          <span id="result-count" class="result-count"></span>
+        </div>
+      </section>
+      <section id="gallery" class="gallery" hidden></section>
     </div>
   </section>
-  <section id="gallery" class="gallery" hidden></section>
-  <section id="detail" class="detail" hidden>
-    <button id="back" type="button">← 一覧へ戻る</button>
-    <div id="detail-body"></div>
+
+  <!-- 詳細 -->
+  <section id="detail" class="view" hidden>
+    <button id="back" class="back" type="button">← 一覧へ戻る</button>
+    <div class="shino-row small">
+      <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span></div>
+      <p class="speech" id="detail-comment"></p>
+    </div>
+    <div class="scroll-panel"><div id="detail-body"></div></div>
+  </section>
+
+  <!-- 遊び -->
+  <section id="view-play" class="view" hidden>
+    <button class="back" type="button" data-go="home">← 縁側へ戻る</button>
+    <div class="shino-row small">
+      <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span></div>
+      <p class="speech">遊びの支度をしております。もう少しお待ちくださいね。</p>
+    </div>
+    <div class="scroll-panel">
+      <h2>様々な遊び</h2>
+      <p>準備中です。作者当て「今日の一枚」など、集まれない日でも遊べるものを用意する予定です。</p>
+    </div>
   </section>
 </main>
 <script src="./config.js"></script>

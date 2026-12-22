@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ART MEMORY</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header class="header">
+  <h1>ART MEMORY</h1>
+  <p class="subtitle">作品ギャラリー</p>
+</header>
+<main>
+  <p id="status" class="status">読み込んでいます…</p>
+  <section id="gallery" class="gallery" hidden></section>
+  <section id="detail" class="detail" hidden>
+    <button id="back" type="button">← 一覧へ戻る</button>
+    <div id="detail-body"></div>
+  </section>
+</main>
+<script src="./config.js"></script>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

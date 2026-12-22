@@ -1,5 +1,6 @@
 // ART MEMORY Activity 和風デザイン: 縁側ホーム＋登録・閲覧・詳細（検索・絞り込み・お気に入り維持）
 // 登録は既存マスタ選択を基本にし、新規作成は明示操作＋似た名前の確認を挟む（表記ゆれ防止）。遊びは今日の一枚＋お題ルーレット枠。
+// 背景音楽は非公開Storageの署名付きURLをループ再生（音源は公開リポジトリに置かない）。
 // - Discord内: Embedded App SDKで認可コード取得 → Edge Functionで許可リスト照合＋データ取得
 // - Discord外 / ?mock=1 / Client ID未設定: モックデータで見た目確認（お気に入りは画面内だけで切り替え）
 const config = window.ART_MEMORY_CONFIG || {};
@@ -80,6 +81,73 @@ function proxiedImageUrl(url) {
   } catch { /* 相対URLなどはそのまま */ }
   return url;
 }
+
+// ===== 背景音楽（BGM） =====
+// audio要素は画面の外に1つだけあるので、画面を移動しても再生が止まらない。
+// 再生ボタンを押すともう一度押すまでループ再生。デフォルト音量は小さめ（25%）。
+// 音源が未アップロード／Edge Function未更新の場合はボタンを無効にして案内を出す。
+const bgmAudio = document.getElementById("bgm-audio");
+const bgmToggle = document.getElementById("bgm-toggle");
+const bgmVolume = document.getElementById("bgm-volume");
+const bgmNote = document.getElementById("bgm-note");
+const BGM_DEFAULT_VOLUME = 0.25;
+let bgmReady = false;
+bgmAudio.loop = true;
+bgmAudio.volume = BGM_DEFAULT_VOLUME;
+bgmVolume.value = String(Math.round(BGM_DEFAULT_VOLUME * 100));
+function setBgmUi(playing) {
+  bgmToggle.textContent = playing ? "♪ BGMを止める" : "♪ BGMを再生";
+  bgmToggle.setAttribute("aria-pressed", String(playing));
+  bgmToggle.classList.toggle("active", playing);
+}
+function setBgmUnavailable(message) {
+  bgmReady = false;
+  bgmToggle.disabled = true;
+  setBgmUi(false);
+  bgmNote.textContent = message;
+}
+function setupBgm(url) {
+  if (!url) {
+    setBgmUnavailable("BGMはまだ準備中です（音源のアップロード待ち）");
+    return;
+  }
+  bgmAudio.src = proxiedImageUrl(url);
+  bgmReady = true;
+  bgmToggle.disabled = false;
+  bgmNote.textContent = "";
+  setBgmUi(false);
+}
+async function refreshBgmUrl() {
+  if (!accessToken) return false;
+  try {
+    const res = await fetch(config.apiBase, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessToken, action: "getBgm" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.bgmUrl) { setupBgm(data.bgmUrl); return true; }
+  } catch { /* 案内表示に落とす */ }
+  return false;
+}
+bgmVolume.addEventListener("input", () => { bgmAudio.volume = Number(bgmVolume.value) / 100; });
+bgmToggle.addEventListener("click", async () => {
+  if (!bgmReady) return;
+  if (!bgmAudio.paused) { bgmAudio.pause(); setBgmUi(false); return; }
+  try {
+    await bgmAudio.play();
+    setBgmUi(true);
+    bgmNote.textContent = "";
+  } catch {
+    // 署名付きURLの期限切れなど。新しいURLを取り直して一度だけ再試行する
+    if (await refreshBgmUrl()) {
+      try { await bgmAudio.play(); setBgmUi(true); return; } catch { /* 下の案内へ */ }
+    }
+    setBgmUnavailable("BGMを再生できませんでした。画面を開き直してみてください");
+  }
+});
+bgmAudio.addEventListener("error", () => {
+  if (bgmReady) setBgmUnavailable("BGMを読み込めませんでした（音源のアップロードを確認してください）");
+});
 
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 function norm(s) { return String(s ?? "").normalize("NFKC").toLowerCase(); }
@@ -774,6 +842,7 @@ async function init() {
     masters = JSON.parse(JSON.stringify(MOCK_MASTERS));
     fillFilterOptions(); renderMasterOptions(); showView("home");
     statusEl.textContent = "モック表示中（Discord内では実データになります）"; statusEl.hidden = false;
+    setBgmUnavailable("モック表示ではBGMは流れません");
     return;
   }
   try {
@@ -789,9 +858,11 @@ async function init() {
     artworks = data.artworks || [];
     currentUser = data.user || null;
     masters = data.masters || deriveMastersFromArtworks();
+    setupBgm(data.bgmUrl || null);
     fillFilterOptions(); renderMasterOptions();
     showView("home");
   } catch (e) {
+    setBgmUnavailable("BGMはまだ準備中です");
     statusEl.textContent = `開けませんでした: ${e.message}（許可リストに入っているか、セットアップ手順を確認してください）`;
   }
 }

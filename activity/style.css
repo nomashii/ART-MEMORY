@@ -120,3 +120,14 @@ img{max-width:100%}
 /* 遊び選択: ホームと同じ巻物入口（今後増やす時は巻物を足す） */
 .scroll-menu.play-menu{grid-template-columns:repeat(2,1fr)}
 @media(max-width:560px){.scroll-menu.play-menu{grid-template-columns:repeat(2,1fr)}}
+
+/* 背景音楽: 全画面共通で右下に固定（画面遷移でも再生が続く） */
+.bgm-control{position:fixed;right:16px;bottom:16px;z-index:10;display:flex;align-items:center;gap:10px;background:rgba(247,240,221,.94);border:1px solid #d8c69c;border-radius:999px;padding:8px 14px;box-shadow:0 6px 16px rgba(60,40,20,.2);max-width:min(92vw,520px)}
+.bgm-control button{background:var(--paper);color:var(--ink);border:1px solid #cbb583;border-radius:999px;padding:7px 14px;cursor:pointer;font:inherit;white-space:nowrap}
+.bgm-control button.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+.bgm-control button:disabled{opacity:.55;cursor:default}
+.bgm-volume{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);white-space:nowrap}
+.bgm-volume input{width:76px;accent-color:var(--accent)}
+.bgm-note{font-size:12px;color:var(--muted);line-height:1.5}
+.bgm-note:empty{display:none}
+@media(max-width:560px){.bgm-control{right:10px;bottom:10px;gap:8px;padding:7px 10px}.bgm-volume input{width:56px}}

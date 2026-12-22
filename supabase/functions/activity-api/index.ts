@@ -12,7 +12,15 @@
 // 必要なシークレット:
 //   DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET
 //   ALLOWED_DISCORD_USER_IDS（カンマ区切り、3人のDiscordユーザーID）
-// SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY はEdge Functionに自動で入る。
+//   GEMINI_API_KEY（志乃の一言用。チャット・GitHubに貼らない）
+//   SHINO_COMMENT_ENABLED（任意。許可が揃ったら "true"。未設定＝OFF）
+//   GEMINI_MODEL（任意。画像理解できるFlash系。未設定時は gemini-3.5-flash）
+// SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY はEdge Functionに自動で入る.
+// 「志乃の一言」: 登録時に1回だけGeminiに作品画像を見せて短い一言を生成し、
+// artworks.shino_comment に保存して詳細に表示する。既存作品は詳細画面のボタンで後付け生成できる。
+// ★SHINO_COMMENT_ENABLED が "true" の時だけ生成する。未設定・それ以外では
+//   生成せず、画像を外部（Gemini）へ一切送信しない（全員の許可が揃うまでOFFのまま）。
+//   生成失敗時（無料枠切れ・API停止・SQL未実行など）も作品登録自体は成功させる。
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -163,6 +171,168 @@ async function deleteImage(path: string) {
   }).catch(() => {});
 }
 
+// ===== 志乃の一言（Gemini・デフォルトOFF） =====
+// フラグは呼び出しのたびに環境変数から読む。明示的に有効化された時だけ true。
+function shinoCommentEnabled() {
+  return ["true", "1", "yes", "on"].includes(
+    String(Deno.env.get("SHINO_COMMENT_ENABLED") || "").trim().toLowerCase());
+}
+function geminiModel() {
+  const model = String(Deno.env.get("GEMINI_MODEL") || "").trim() || "gemini-3.5-flash";
+  // URLにそのまま入れるため、モデル名らしい文字だけを許可する
+  return /^[A-Za-z0-9._-]+$/.test(model) ? model : "gemini-3.5-flash";
+}
+// Geminiの画像入力で受け付ける形式（GIFは対象外。その場合は生成せず登録だけ進める）
+const SHINO_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const SHINO_SYSTEM_PROMPT = [
+  "あなたは琴真志乃（ことま しの）です。3人の友達が描いたイラストを預かる、穏やかで礼儀正しく、文学的で知的な案内役です。",
+  "作品だけでなく、その作品を作った人のことも忘れない、という姿勢で言葉を選びます。",
+  "添付された作品画像を見て、志乃として短い一言を日本語で述べてください。",
+  "守ること:",
+  "- 1〜2文、全体で40〜90文字程度。短い一言にする（長文の総評にしない）",
+  "- 穏やかで礼儀正しい言い方。嘲笑・皮肉・欠点の指摘・採点・順位付けはしない",
+  "- 完成度だけでなく、色や構図の工夫、描く過程や思いが感じられる点にも目を向ける",
+  "- 過度に褒めすぎない（「最高」「天才」などの大げさな言葉を重ねない）",
+  "- 画像に見えないことを断定しない。作者名や題名を無理に繰り返さない",
+  "- 一言だけを出力する（前置き・見出し・引用符・箇条書き・絵文字は付けない）",
+].join("\n");
+
+function cleanShinoComment(value: unknown) {
+  const text = String(value ?? "")
+    .replace(/[*_`#>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[「『"']+/, "")
+    .replace(/[」』"']+$/, "")
+    .trim();
+  if (!text) return null;
+  return text.length > 200 ? `${text.slice(0, 199)}…` : text;
+}
+
+// 一言を生成する。フラグOFF・キー未設定・対応外形式・API失敗時は
+// 例外を投げずに null を返す（呼び出し側は登録を成功のまま進める）。
+// フラグOFFの時はここで即座に戻るため、画像は外部へ送信されない。
+async function generateShinoComment(input: {
+  title: string; author: string; description?: string | null;
+  imageType: string; imageBase64: string;
+}): Promise<string | null> {
+  if (!shinoCommentEnabled()) return null;
+  const apiKey = Deno.env.get("GEMINI_API_KEY") || "";
+  if (!apiKey || !SHINO_IMAGE_TYPES.has(input.imageType) || !input.imageBase64) return null;
+  const meta = [
+    `題名: ${input.title}`,
+    `作者: ${input.author}`,
+    input.description ? `紹介文: ${String(input.description).slice(0, 500)}` : "",
+  ].filter(Boolean).join("\n");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel()}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        signal: controller.signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SHINO_SYSTEM_PROMPT }] },
+          contents: [{
+            role: "user",
+            parts: [
+              { text: `次の作品への一言をお願いします。\n${meta}` },
+              { inline_data: { mime_type: input.imageType, data: input.imageBase64 } },
+            ],
+          }],
+          generationConfig: { maxOutputTokens: 256, temperature: 0.7 },
+        }),
+      });
+    if (!res.ok) return null; // 無料枠切れ（429）・モデル名違いなども登録は止めない
+    const data = await res.json().catch(() => null);
+    const parts = data?.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return null;
+    return cleanShinoComment(parts.map((part: any) => part?.text || "").join(""));
+  } catch {
+    return null; // タイムアウト・通信失敗でも登録は止めない
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 生成した一言を保存する。SQL未実行でカラムが無い場合などは失敗するが、
+// 呼び出し側で握りつぶして登録自体は成功させる。
+async function saveShinoComment(artworkId: string, comment: string) {
+  await restWrite(`artworks?id=eq.${encodeURIComponent(artworkId)}`, "PATCH", {
+    shino_comment: comment,
+    shino_comment_created_at: new Date().toISOString(),
+  });
+}
+
+function encodeBase64(bytes: Uint8Array) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+const EXT_IMAGE_TYPES: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+  gif: "image/gif", webp: "image/webp",
+};
+
+// 既存作品への後付け生成（詳細画面のボタンから）。
+// 認証＋許可リスト照合は呼び出し前に済んでいる。フラグOFFでは生成も送信もしない。
+async function generateShinoCommentForArtwork(body: any) {
+  if (!shinoCommentEnabled()) {
+    return json({
+      error: "志乃の一言は、まだ準備中です（メンバー全員の許可が揃うまで生成しません）",
+      shinoCommentEnabled: false, shinoComment: null,
+    }, 403);
+  }
+  const artworkId = String(body.artworkId || "");
+  if (!UUID_RE.test(artworkId)) {
+    return json({ error: "作品が指定されていません。画面を開き直してください" }, 400);
+  }
+  const row = await findArtworkRow(artworkId);
+  if (!row) return json({ error: "作品が見つかりません" }, 404);
+  if (row.shino_comment) {
+    // すでに一言がある作品は再生成しない（生成は作品ごとに1回まで）
+    return json({ artworkId, shinoComment: row.shino_comment, shinoCommentEnabled: true, alreadyGenerated: true });
+  }
+  if (!row.image_path) return json({ error: "この作品には画像がないため、一言を作れません" }, 400);
+  const ext = String(row.image_path).split(".").pop()?.toLowerCase() || "";
+  const imageType = EXT_IMAGE_TYPES[ext] || "";
+  if (!SHINO_IMAGE_TYPES.has(imageType)) {
+    return json({ error: "この画像形式（GIFなど）では一言を作れません。作品自体はそのまま残っています" }, 400);
+  }
+  const res = await fetch(`${SUPABASE_URL}/storage/v1/object/artwork-images/${row.image_path}`, {
+    headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` },
+  });
+  if (!res.ok) return json({ error: "作品画像を読み込めませんでした。少し待って、もう一度お試しください" }, 502);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) {
+    return json({ error: "作品画像のサイズを確認できませんでした" }, 400);
+  }
+  const comment = await generateShinoComment({
+    title: row.title, author: row.author, description: row.description,
+    imageType, imageBase64: encodeBase64(bytes),
+  });
+  if (!comment) {
+    return json({
+      error: "今は一言を作れませんでした（無料枠やAPIの都合かもしれません）。作品は無事です。時間を置いて、もう一度お試しください",
+      shinoCommentEnabled: true, shinoComment: null,
+    }, 502);
+  }
+  try {
+    await saveShinoComment(artworkId, comment);
+  } catch {
+    return json({
+      error: "一言を保存できませんでした。supabase-setup.sql の実行（shino_comment カラム追加）を確認してください",
+      shinoCommentEnabled: true, shinoComment: null,
+    }, 502);
+  }
+  return json({ artworkId, shinoComment: comment, shinoCommentEnabled: true });
+}
+
 type MasterKind = "relatedWorks" | "characters" | "tags";
 const MASTER_TABLES: Record<MasterKind, string> = {
   relatedWorks: "related_works", characters: "characters", tags: "tags",
@@ -198,6 +368,7 @@ async function registeredArtworkResponse(
       author: row?.author ?? fallback.author ?? "",
       registeredBy: row?.registered_by ?? fallback.registeredBy ?? null,
       description: row?.description ?? fallback.description ?? null,
+      shinoComment: row?.shino_comment ?? fallback.shinoComment ?? null,
       imageUrl: row?.image_path
         ? await signedImageUrl(row.image_path).catch(() => null)
         : fallback.imageUrl ?? null,
@@ -205,7 +376,7 @@ async function registeredArtworkResponse(
   }
   let masters: any = null;
   try { masters = await buildMasters(); } catch { /* 画面側は今のマスタを使い続ける */ }
-  return json({ artwork, masters, alreadyRegistered });
+  return json({ artwork, masters, alreadyRegistered, shinoCommentEnabled: shinoCommentEnabled() });
 }
 
 async function registerArtwork(body: any, user: any) {
@@ -412,6 +583,18 @@ async function registerArtwork(body: any, user: any) {
     throw e;
   }
 
+  // 志乃の一言: 登録がすべて終わってから1回だけ生成・保存する。
+  // フラグOFFでは generateShinoComment が即座に null を返し、画像は外部送信されない。
+  // 生成・保存に失敗しても（無料枠切れ・SQL未実行など）登録自体は成功として返す。
+  let shinoComment: string | null = null;
+  try {
+    shinoComment = await generateShinoComment({
+      title, author, description: description || null,
+      imageType, imageBase64: image.dataBase64,
+    });
+    if (shinoComment) await saveShinoComment(artworkId, shinoComment);
+  } catch { shinoComment = null; }
+
   const resolvedNames = (masterKind: MasterKind) => resolved[masterKind]
     .map((id) => [...masters[masterKind], ...toCreate[masterKind]]
       .find((item: any) => item.id === id)?.name)
@@ -423,6 +606,7 @@ async function registerArtwork(body: any, user: any) {
     tags: resolvedNames("tags"),
     characters: resolvedNames("characters"),
     relatedWorks: resolvedNames("relatedWorks"),
+    shinoComment,
   });
 }
 
@@ -439,6 +623,7 @@ async function buildArtworks(userId: string, onlyId?: string) {
   return await Promise.all(artworks.map(async (a: any) => ({
     id: a.id, seq: a.seq, title: a.title, author: a.author,
     registeredBy: a.registered_by, description: a.description,
+    shinoComment: a.shino_comment || null,
     imageUrl: await signedImageUrl(a.image_path),
     tags: aTags.filter((r: any) => r.artwork_id === a.id).map((r: any) => nameOf(tags, r.tag_id)).filter(Boolean),
     characters: aChars.filter((r: any) => r.artwork_id === a.id).map((r: any) => nameOf(characters, r.character_id)).filter(Boolean),
@@ -877,6 +1062,9 @@ Deno.serve(async (req) => {
     if (body.action === "registerArtwork") {
       return await registerArtwork(body, user);
     }
+    if (body.action === "generateShinoComment") {
+      return await generateShinoCommentForArtwork(body);
+    }
     if (body.action === "toggleFavorite") {
       const artworkId = String(body.artworkId || "");
       if (!artworkId) return json({ error: "作品が指定されていません" }, 400);
@@ -896,9 +1084,11 @@ Deno.serve(async (req) => {
     }
     if (body.artworkId) {
       const [artwork] = await buildArtworks(String(user.id), String(body.artworkId));
-      return artwork ? json({ artwork }) : json({ error: "作品が見つかりません" }, 404);
+      return artwork
+        ? json({ artwork, shinoCommentEnabled: shinoCommentEnabled() })
+        : json({ error: "作品が見つかりません" }, 404);
     }
-    return json({ accessToken, user: { id: user.id, username: user.username }, artworks: await buildArtworks(String(user.id)), masters: await buildMasters(), bgmUrl: await bgmUrl() });
+    return json({ accessToken, user: { id: user.id, username: user.username }, artworks: await buildArtworks(String(user.id)), masters: await buildMasters(), bgmUrl: await bgmUrl(), shinoCommentEnabled: shinoCommentEnabled() });
   } catch (e) {
     return json({ error: `処理に失敗しました: ${(e as Error).message}` }, 502);
   }

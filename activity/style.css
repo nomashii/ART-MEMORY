@@ -18,3 +18,13 @@ main { padding: 16px 20px 32px; }
 .detail .tags span { background: #313338; border-radius: 999px; padding: 2px 10px; margin-right: 6px; font-size: 12px; }
 .comment { background: #2b2d31; border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
 @media (max-width: 480px) { .gallery { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); } }
+.controls { margin-bottom: 16px; display: grid; gap: 10px; }
+.controls input[type="search"] { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #3f4147; background: #2b2d31; color: inherit; font-size: 14px; }
+.filter-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.filter-row label { display: grid; gap: 4px; font-size: 12px; color: #b5bac1; }
+.filter-row select { padding: 8px; border-radius: 8px; border: 1px solid #3f4147; background: #2b2d31; color: #f2f3f5; max-width: 180px; }
+.controls button { background: #313338; color: #f2f3f5; border: 1px solid #3f4147; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+.controls button.active { background: #5865f2; border-color: #5865f2; }
+.result-count { color: #b5bac1; font-size: 13px; padding-bottom: 8px; }
+.detail #favorite-toggle { margin: 4px 0 8px; }
+.detail #favorite-toggle:disabled { opacity: .6; cursor: default; }

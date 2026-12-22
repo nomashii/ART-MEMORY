@@ -193,3 +193,11 @@ img{max-width:100%}
 .lineart-note,.lineart-empty,.lineart-loading,.lineart-list-count{color:var(--muted);line-height:1.7}
 .lineart-notice{background:#fff3d6;border:1px solid var(--gold);border-radius:8px;padding:10px 12px;line-height:1.7}
 .lineart-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.quiz-palette{min-height:84px}
+.quiz-choices{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.crop-view{width:min(100%,520px);aspect-ratio:1;margin:12px auto;border:6px solid #fffaf0;outline:1px solid #d8c69c;background-repeat:no-repeat;background-color:#fffaf0}
+.shiritori-log{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:14px 0}
+.shiritori-item{margin:0;width:min(180px,42vw);background:#fffaf0;border:1px solid #d8c69c;border-radius:4px;padding:6px;box-shadow:0 3px 10px rgba(60,40,20,.12)}
+.shiritori-item img{width:100%;aspect-ratio:1;object-fit:cover;display:block;background:#fff}
+.shiritori-item figcaption{padding:8px 4px 2px;font-size:14px}
+.shiritori-arrow{font-size:22px;color:var(--wood-dark)}

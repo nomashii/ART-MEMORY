@@ -161,6 +161,10 @@
           <button class="scroll" type="button" data-go="play-lineart"><span>線画交換</span></button>
           <button class="scroll" type="button" data-go="play-puzzle"><span>ジグソーパズル</span></button>
           <button class="scroll" type="button" data-go="play-memory"><span>神経衰弱</span></button>
+          <button class="scroll" type="button" data-go="play-palette"><span>スポイトクイズ</span></button>
+          <button class="scroll" type="button" data-go="play-crop"><span>トリミング当て</span></button>
+          <button class="scroll" type="button" data-go="play-shiritori"><span>絵しりとり</span></button>
+          <button class="scroll" type="button" data-go="play-whatif"><span>もしも○○だったら</span></button>
         </nav>
       </div>
     </div>
@@ -292,6 +296,62 @@
           <h2>神経衰弱</h2>
           <div id="memory-body"></div>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 遊び: スポイトクイズ -->
+  <section id="view-play-palette" class="view" hidden>
+    <div class="stage">
+      <div class="shino-area">
+        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <p class="speech play-speech" id="palette-comment">色だけを見て、作品を思い出せますか？</p>
+      </div>
+      <div class="content-area">
+        <button class="back" type="button" data-go="play">← 遊びの入口へ戻る</button>
+        <div class="scroll-panel play-panel"><h2>スポイトクイズ</h2><div id="palette-body"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 遊び: トリミング当て -->
+  <section id="view-play-crop" class="view" hidden>
+    <div class="stage">
+      <div class="shino-area">
+        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <p class="speech play-speech" id="crop-comment">ごく一部だけお見せします。</p>
+      </div>
+      <div class="content-area">
+        <button class="back" type="button" data-go="play">← 遊びの入口へ戻る</button>
+        <div class="scroll-panel play-panel"><h2>トリミング当て</h2><div id="crop-body"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 遊び: 絵しりとり -->
+  <section id="view-play-shiritori" class="view" hidden>
+    <div class="stage">
+      <div class="shino-area">
+        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <p class="speech play-speech" id="shiritori-comment">絵しりとりです。ゆっくり続けていきましょう。</p>
+      </div>
+      <div class="content-area">
+        <button class="back" type="button" data-go="play">← 遊びの入口へ戻る</button>
+        <div class="scroll-panel play-panel"><h2>絵しりとり</h2><div id="shiritori-body"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 遊び: もしも○○だったら -->
+  <section id="view-play-whatif" class="view" hidden>
+    <div class="stage">
+      <div class="shino-area">
+        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <p class="speech play-speech" id="whatif-comment">もしも、の姿を想像してみましょう。</p>
+      </div>
+      <div class="content-area">
+        <button class="back" type="button" data-go="play">← 遊びの入口へ戻る</button>
+        <div class="scroll-panel play-panel"><h2>もしも○○だったら</h2><div id="whatif-body"></div></div>
       </div>
     </div>
   </section>

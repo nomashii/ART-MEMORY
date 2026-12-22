@@ -1,12 +1,14 @@
 // ART MEMORY Activity 和風デザイン: 縁側ホーム＋登録・閲覧・詳細（検索・絞り込み・お気に入り維持）
 // 登録は既存マスタ選択を基本にし、新規作成は明示操作＋似た名前の確認を挟む（表記ゆれ防止）。
-// 遊びは今日の一枚・お題ルーレット・線画交換・ジグソーパズル・神経衰弱。
+// 遊びは今日の一枚・お題ルーレット・線画交換・ジグソーパズル・神経衰弱・
+// スポイトクイズ・トリミング当て・絵しりとり・もしも○○だったら。
 // 背景音楽は非公開Storageの署名付きURLをループ再生（音源は公開リポジトリに置かない）。
 // - Discord内: Embedded App SDKで認可コード取得 → Edge Functionで許可リスト照合＋データ取得
 // - Discord外 / ?mock=1 / Client ID未設定: モックデータで見た目確認（お気に入りは画面内だけで切り替え）
 import { initLineArt } from "./play-lineart.js";
 import { initPuzzle } from "./play-puzzle.js";
 import { initMemory } from "./play-memory.js";
+import { initPaletteQuiz, initCropQuiz, initShiritori, initWhatIf, shiritoriOk, shiritoriEnds } from "./play-extra.js";
 const config = window.ART_MEMORY_CONFIG || {};
 const statusEl = document.getElementById("status");
 const controlsEl = document.getElementById("controls");
@@ -16,7 +18,7 @@ const detailBody = document.getElementById("detail-body");
 const searchEl = document.getElementById("search");
 const resultCountEl = document.getElementById("result-count");
 const favoritesBtn = document.getElementById("filter-favorites");
-const views = { home: document.getElementById("view-home"), register: document.getElementById("view-register"), browse: document.getElementById("view-browse"), play: document.getElementById("view-play"), "play-daily": document.getElementById("view-play-daily"), "play-roulette": document.getElementById("view-play-roulette"), "play-lineart": document.getElementById("view-play-lineart"), "play-puzzle": document.getElementById("view-play-puzzle"), "play-memory": document.getElementById("view-play-memory"), detail: detailEl };
+const views = { home: document.getElementById("view-home"), register: document.getElementById("view-register"), browse: document.getElementById("view-browse"), play: document.getElementById("view-play"), "play-daily": document.getElementById("view-play-daily"), "play-roulette": document.getElementById("view-play-roulette"), "play-lineart": document.getElementById("view-play-lineart"), "play-puzzle": document.getElementById("view-play-puzzle"), "play-memory": document.getElementById("view-play-memory"), "play-palette": document.getElementById("view-play-palette"), "play-crop": document.getElementById("view-play-crop"), "play-shiritori": document.getElementById("view-play-shiritori"), "play-whatif": document.getElementById("view-play-whatif"), detail: detailEl };
 const HOME_COMMENTS = [
   "いらっしゃいませ。今日はどの作品に会いに来られましたか？",
   "作品だけでなく、その作品を作った人のことも、きちんと覚えておりますよ。",
@@ -31,6 +33,10 @@ function showView(name) {
   if (name === "play-lineart") initLineArtView();
   if (name === "play-puzzle") initPuzzleView();
   if (name === "play-memory") initMemoryView();
+  if (name === "play-palette") initPaletteQuiz({ root: document.getElementById("palette-body"), artworks: proxiedArtworks, speech: setPlayComment });
+  if (name === "play-crop") initCropQuiz({ root: document.getElementById("crop-body"), artworks: proxiedArtworks, speech: setPlayComment });
+  if (name === "play-shiritori") initShiritori({ root: document.getElementById("shiritori-body"), api: extraPlayApi, speech: setPlayComment });
+  if (name === "play-whatif") initWhatIf({ root: document.getElementById("whatif-body"), api: extraPlayApi, artworks: proxiedArtworks, characters: () => masters.characters, speech: setPlayComment });
 }
 document.querySelectorAll("[data-go]").forEach((el) => el.addEventListener("click", () => showView(el.dataset.go)));
 // 登録フォーム: 進捗に合わせて志乃の吹き出しを変える
@@ -986,6 +992,57 @@ function initMemoryView() {
     artworks: proxiedArtworks,
     speech: setPlayComment,
   });
+}
+
+// 絵しりとり・もしも条件の保存（Edge Function経由）。モックは画面内だけ。
+let mockShiritori = null;
+let mockWhatIf = null;
+async function extraPlayApi(action, payload = {}) {
+  if (!accessToken) {
+    if (!mockShiritori) {
+      mockShiritori = [{
+        id: "mock-shiritori-1", word: "りんご", imageUrl: mockImage("りんご", "#9b3d34", "#e8b4a0"),
+        createdByName: "モック表示", createdAt: null,
+      }];
+    }
+    if (!mockWhatIf) mockWhatIf = [{ id: "mock-whatif-1", text: "縁側でお茶をしていたら", createdByName: "モック表示" }];
+    if (action === "getShiritori") return { entries: JSON.parse(JSON.stringify(mockShiritori)) };
+    if (action === "postShiritori") {
+      const last = mockShiritori[mockShiritori.length - 1];
+      if (last && !shiritoriOk(last.word, payload.word)) {
+        throw new Error(`「${shiritoriEnds(last.word).last}」から始まる言葉にしてください。`);
+      }
+      mockShiritori.push({
+        id: `mock-shiritori-${Date.now()}`, word: payload.word, imageUrl: payload.imageDataUrl,
+        createdByName: "モック表示", createdAt: null,
+      });
+      return { entries: JSON.parse(JSON.stringify(mockShiritori)) };
+    }
+    if (action === "getWhatIf") return { conditions: JSON.parse(JSON.stringify(mockWhatIf)) };
+    if (action === "addWhatIfCondition") {
+      if (mockWhatIf.some((c) => normalizeName(c.text) === normalizeName(payload.text))) {
+        throw new Error(`「${payload.text}」は、すでに条件に入っています。`);
+      }
+      mockWhatIf.push({ id: `mock-whatif-${Date.now()}`, text: payload.text, createdByName: "モック表示" });
+      return { conditions: JSON.parse(JSON.stringify(mockWhatIf)) };
+    }
+    if (action === "deleteWhatIfCondition") {
+      mockWhatIf = mockWhatIf.filter((c) => c.id !== payload.id);
+      return { conditions: JSON.parse(JSON.stringify(mockWhatIf)) };
+    }
+    throw new Error("不明な操作です");
+  }
+  const data = await playApi({ action, ...payload });
+  if ((action === "getShiritori" || action === "postShiritori") && !Array.isArray(data.entries)) {
+    throw new Error("絵しりとりの結果を受け取れませんでした。サーバー側（SupabaseのEdge Function「activity-api」）が対応版に更新されていない可能性があります。SQLの実行と貼り直し・再デプロイを確認してください。");
+  }
+  if (action.includes("WhatIf") && !Array.isArray(data.conditions)) {
+    throw new Error("もしも条件の結果を受け取れませんでした。サーバー側（SupabaseのEdge Function「activity-api」）が対応版に更新されていない可能性があります。SQLの実行と貼り直し・再デプロイを確認してください。");
+  }
+  if (Array.isArray(data.entries)) {
+    data.entries = data.entries.map((e) => ({ ...e, imageUrl: proxiedImageUrl(e.imageUrl) }));
+  }
+  return data;
 }
 
 async function init() {

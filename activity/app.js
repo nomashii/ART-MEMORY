@@ -962,6 +962,17 @@ async function lineArtApi(action, payload = {}) {
       if (!masters.authors.includes(payload.author)) masters.authors.push(payload.author);
       return { artwork: item, lineArts: JSON.parse(JSON.stringify(lines)) };
     }
+    if (action === "removeLineArt") {
+      // モックでも確認ステップからの流れを確認できるようにする（実データには触れない）
+      const i = lines.findIndex((l) => l.id === payload.artworkId);
+      if (i < 0) throw new Error("その線画は、すでに線画交換から外れています。画面を開き直してください。");
+      const [removed] = lines.splice(i, 1);
+      return {
+        removedArtworkId: removed.id,
+        removedColoredCount: removed.colored?.length || 0,
+        lineArts: JSON.parse(JSON.stringify(lines)),
+      };
+    }
     throw new Error("不明な操作です");
   }
   const data = await playApi({ action, ...payload });

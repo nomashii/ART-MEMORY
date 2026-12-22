@@ -14,6 +14,10 @@
 //                        colored: [{ id, title, author, description, imageUrl, registeredBy, createdAt }] }] }
 //   api('postLineArt', { kind: 'line'|'colored', parentArtworkId, title, author, description, imageDataUrl, fileName })
 //     => { artwork: { id, ... }, lineArts: [...] }
+//   api('removeLineArt', { artworkId })
+//     => { removedArtworkId, removedColoredCount, lineArts: [...] }
+//        線画交換から外すだけ（作品自体は消えず閲覧に残る）。許可リストの
+//        メンバーなら誰でも外せる。既に外れている場合はエラー（その旨の文言）。
 //
 // CSSクラスはすべて lineart- プレフィックス（style.css 側で定義する想定）:
 //   lineart, lineart-note, lineart-mock-note, lineart-notice, lineart-error,
@@ -28,7 +32,9 @@
 //   lineart-colored-section, lineart-subheading, lineart-colored-grid,
 //   lineart-colored-card, lineart-colored-link, lineart-colored-img,
 //   lineart-colored-meta, lineart-colored-title, lineart-colored-author,
-//   lineart-colored-description, lineart-colored-empty
+//   lineart-colored-description, lineart-colored-empty,
+//   lineart-remove-section, lineart-remove-note, lineart-remove,
+//   lineart-remove-confirm, lineart-remove-error
 //
 // XSS対策: 文字列はすべて textContent / プロパティ代入で描画し、innerHTML に
 // ユーザー由来の値を入れない。画像URLはスキームを検証してから使う。
@@ -182,6 +188,7 @@ export function initLineArt(ctx) {
     loadError: "",
     notice: "",
     submitting: false,
+    removing: false,
   };
   let loadSeq = 0; // 古い読み込み結果で新しい画面を上書きしないための世代番号
 
@@ -443,6 +450,90 @@ export function initLineArt(ctx) {
     }));
   }
 
+  // ===== 線画交換から外す（詳細画面） =====
+  // 間違えて投稿した線画などを一覧から外すためのもの。作品自体は消えず、
+  // 閲覧には残る（塗った作品も同様）。誤爆防止に、お題削除と同じ
+  // 2回押し確認（数秒で元に戻る）にする。
+  function buildRemoveSection(item) {
+    const section = h("section", "lineart-remove-section");
+    const note = h("p", "lineart-note lineart-remove-note",
+      "間違えて投稿した場合は、この線画を線画交換から外せます。" +
+      "作品自体は消えず、閲覧には残ります。塗った作品も線画交換の一覧からは外れますが、作品自体は閲覧に残ります。");
+    const button = h("button", "lineart-remove", "線画交換から外す");
+    button.type = "button";
+    const error = h("p", "lineart-error lineart-remove-error");
+    error.setAttribute("role", "alert");
+    error.hidden = true;
+    section.append(note, button, error);
+
+    let confirming = false;
+    let confirmTimer = null;
+    const resetConfirm = () => {
+      confirming = false;
+      if (confirmTimer) { clearTimeout(confirmTimer); confirmTimer = null; }
+      button.textContent = "線画交換から外す";
+      button.classList.remove("lineart-remove-confirm");
+    };
+
+    button.addEventListener("click", async () => {
+      if (state.removing) return;
+      error.hidden = true;
+      if (!confirming) {
+        confirming = true;
+        button.textContent = "本当に外す";
+        button.classList.add("lineart-remove-confirm");
+        say(`「${item.title}」を線画交換から外してよろしいですか。もう一度押すと外れます。作品自体は閲覧に残りますよ。`);
+        confirmTimer = setTimeout(() => { if (button.isConnected) resetConfirm(); }, 6000);
+        return;
+      }
+      resetConfirm();
+      state.removing = true;
+      button.disabled = true;
+      button.textContent = "外しています…";
+      try {
+        const data = await api("removeLineArt", { artworkId: item.id });
+        const lineArts = normalizeLineArts(data?.lineArts);
+        if (lineArts) {
+          state.lineArts = lineArts;
+        } else {
+          // 一覧が返らない場合は取り直す。それも失敗したら、手元の表示からだけ外す
+          // （外すこと自体は成功しているので、エラー扱いにしない）
+          try {
+            const refreshed = await api("getLineArt", {});
+            const refreshedArts = normalizeLineArts(refreshed?.lineArts);
+            state.lineArts = refreshedArts || state.lineArts.filter((line) => line.id !== item.id);
+          } catch {
+            state.lineArts = state.lineArts.filter((line) => line.id !== item.id);
+          }
+        }
+        state.selectedId = null;
+        state.loadError = "";
+        state.notice = `「${item.title}」を線画交換から外しました。作品自体は閲覧に残っています。`;
+        say("線画交換から外しました。作品自体は閲覧に大切に残しておりますね。");
+        render();
+      } catch (e) {
+        const message = e?.message || "線画交換から外せませんでした。もう一度お試しください。";
+        if (/すでに線画交換から外れ/.test(message)) {
+          // 他のメンバーが先に外していた場合: 一覧に戻して、その旨を知らせる
+          state.lineArts = state.lineArts.filter((line) => line.id !== item.id);
+          state.selectedId = null;
+          state.notice = `「${item.title}」は、すでに線画交換から外れていました。作品自体は閲覧に残っています。`;
+          say("その線画は、すでに線画交換から外れておりました。");
+          render();
+          return;
+        }
+        error.textContent = message;
+        error.hidden = false;
+        button.disabled = false;
+        button.textContent = "線画交換から外す";
+        say("うまく外せませんでした。もう一度お願いできますか？");
+      } finally {
+        state.removing = false;
+      }
+    });
+    return section;
+  }
+
   // ===== 詳細画面 =====
   function renderDetail(container, item) {
     const back = h("button", "lineart-back", "← 線画一覧へ戻る");
@@ -569,6 +660,8 @@ export function initLineArt(ctx) {
       submitLabel: "塗った作品を投稿する",
       parent: item,
     }));
+
+    container.append(buildRemoveSection(item));
   }
 
   function render() {

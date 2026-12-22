@@ -14,13 +14,24 @@ const MOCK = [
   { id: "mock-2", seq: 2, title: "モック作品2", author: "作者B", registeredBy: "作者B", description: "", imageUrl: null, tags: ["ファンアート"], characters: ["キャラクターX"], relatedWorks: ["元ネタY"], comments: [{ userName: "作者A", body: "いいね！" }] },
 ];
 
+// Edge Functionが返すSupabaseの絶対URLはDiscordのCSPで弾かれるため、
+// URLマッピング(/supabase)経由のプロキシ相対URLに書き換える
+function proxiedImageUrl(url) {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    if (u.hostname.endsWith(".supabase.co")) return `/.proxy/supabase${u.pathname}${u.search}`;
+  } catch { /* 相対URLなどはそのまま */ }
+  return url;
+}
+
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
 function renderGallery() {
   statusEl.hidden = true; detailEl.hidden = true; galleryEl.hidden = false;
   galleryEl.innerHTML = artworks.map((a) => `
     <button class="card" data-id="${esc(a.id)}" type="button">
-      ${a.imageUrl ? `<img src="${esc(a.imageUrl)}" alt="">` : `<span class="no-image">NO IMAGE</span>`}
+      ${a.imageUrl ? `<img src="${esc(proxiedImageUrl(a.imageUrl))}" alt="">` : `<span class="no-image">NO IMAGE</span>`}
       <span class="meta"><span class="title">${esc(a.seq)}. ${esc(a.title)}</span><br>
       <span class="author">作者：${esc(a.author)}</span></span>
     </button>`).join("") || "<p>まだ作品がありません。</p>";
@@ -39,7 +50,7 @@ async function showDetail(id) {
   galleryEl.hidden = true; detailEl.hidden = false;
   detailBody.innerHTML = `
     <h2>${esc(a.seq)}. ${esc(a.title)}</h2>
-    ${a.imageUrl ? `<img src="${esc(a.imageUrl)}" alt="">` : ""}
+    ${a.imageUrl ? `<img src="${esc(proxiedImageUrl(a.imageUrl))}" alt="">` : ""}
     <p>作者：${esc(a.author)}／登録者：${esc(a.registeredBy || "登録者不明")}</p>
     ${a.description ? `<p>${esc(a.description)}</p>` : ""}
     <p class="tags">${(a.tags || []).map((t) => `<span>${esc(t)}</span>`).join("")}</p>
@@ -53,13 +64,13 @@ async function init() {
   const mock = new URLSearchParams(location.search).has("mock") || !config.discordClientId;
   if (mock) { artworks = MOCK; statusEl.textContent = "モック表示中（Discord内では実データになります）"; renderGallery(); statusEl.hidden = false; return; }
   try {
-    const { DiscordSDK } = await import("https://unpkg.com/@discord/embedded-app-sdk@2/output/index.mjs");
+    const { DiscordSDK } = await import("/.proxy/unpkg/@discord/embedded-app-sdk@2/output/index.mjs");
     const sdk = new DiscordSDK(config.discordClientId);
     await sdk.ready();
     const { code } = await sdk.commands.authorize({ client_id: config.discordClientId, response_type: "code", state: "", prompt: "none", scope: ["identify"] });
     const res = await fetch(config.apiBase, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "認証に失敗しました");
+    if (!res.ok) throw new Error(data.error || data.message || "認証に失敗しました");
     accessToken = data.accessToken;
     await sdk.commands.authenticate({ access_token: accessToken });
     artworks = data.artworks || [];

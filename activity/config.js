@@ -4,5 +4,5 @@
 window.ART_MEMORY_CONFIG = {
   discordClientId: "1582669791045488650",
   // Discord内ではURL Mappingsで /supabase → <project-ref>.supabase.co に向ける想定
-  apiBase: "/supabase/functions/v1/activity-api",
+  apiBase: "/.proxy/supabase/functions/v1/activity-api",
 };

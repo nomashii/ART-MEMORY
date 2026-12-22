@@ -27,7 +27,7 @@ main{padding:10px 22px 40px;max-width:1280px;margin:0 auto}
 .scroll::before{top:-8px}.scroll::after{bottom:-8px}
 .scroll span{writing-mode:vertical-rl;font-size:24px;letter-spacing:.28em;margin:0 auto;display:block}
 .scroll:hover,.scroll:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-.back,.controls button,.detail button,#register-form button{background:var(--paper);color:var(--ink);border:1px solid #cbb583;border-radius:999px;padding:8px 16px;cursor:pointer;font:inherit}
+.back,.controls button,.detail button,#detail-body button,#register-form button{background:var(--paper);color:var(--ink);border:1px solid #cbb583;border-radius:999px;padding:8px 16px;cursor:pointer;font:inherit}
 .back{margin-bottom:8px}
 .scroll-panel{position:relative;background:linear-gradient(var(--paper),#f3e8cf);border:1px solid #d8c69c;padding:22px;box-shadow:0 6px 18px rgba(60,40,20,.18)}
 .scroll-panel::before,.scroll-panel::after{content:"";position:absolute;left:-8px;right:-8px;height:16px;border-radius:999px;background:linear-gradient(#c49a68,var(--wood))}
@@ -39,13 +39,16 @@ main{padding:10px 22px 40px;max-width:1280px;margin:0 auto}
 .filter-row select{padding:8px;border-radius:6px;border:1px solid #cbb583;background:#fffaf0;color:var(--ink);max-width:180px;font:inherit}
 .controls button.active{background:var(--accent);color:#fff;border-color:var(--accent)}
 .result-count{color:var(--muted);font-size:13px;padding-bottom:8px}
-.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:14px}
-.card{background:#fffaf0;border:1px solid #d8c69c;border-radius:4px;padding:6px;overflow:hidden;color:inherit;text-align:left;cursor:pointer;font:inherit;box-shadow:0 3px 10px rgba(60,40,20,.12)}
-.card img,.card .no-image{width:100%;aspect-ratio:1;object-fit:cover;display:block;background:#e5d9bd}
+img{max-width:100%}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(140px,100%),1fr));gap:14px}
+.card{min-width:0;background:#fffaf0;border:1px solid #d8c69c;border-radius:4px;padding:6px;overflow:hidden;color:inherit;text-align:left;cursor:pointer;font:inherit;box-shadow:0 3px 10px rgba(60,40,20,.12)}
+.card img,.card .no-image{width:100%;max-width:100%;height:auto;aspect-ratio:1;object-fit:cover;display:block;background:#e5d9bd}
 .no-image{display:grid;place-items:center;color:var(--muted);font-size:12px}
 .card .meta{padding:8px 4px 2px;display:block}.card .title{font-weight:600;font-size:14px}.card .author{color:var(--muted);font-size:12px}
-.detail img{max-width:100%;border:6px solid #fffaf0;outline:1px solid #d8c69c;margin:14px 0}
-.detail .tags span{background:#eadfc2;border:1px solid #d8c69c;border-radius:999px;padding:2px 10px;margin-right:6px;font-size:12px}
+/* 詳細画像: 元画像が大きくてもパネル内に収める（#detail-body が実際の描画先） */
+#detail-body{min-width:0}
+#detail-body img,.detail img{display:block;width:auto;height:auto;max-width:100%;max-height:min(62vh,640px);object-fit:contain;border:6px solid #fffaf0;outline:1px solid #d8c69c;margin:14px auto;background:#fffaf0}
+#detail-body .tags span,.detail .tags span{display:inline-block;background:#eadfc2;border:1px solid #d8c69c;border-radius:999px;padding:2px 10px;margin:0 6px 6px 0;font-size:12px}
 .comment{background:#fffaf0;border-left:3px solid var(--gold);padding:8px 12px;margin:8px 0}
 #register-form{display:grid;gap:14px}#register-form label{display:grid;gap:6px}#register-form label.inline{display:inline-flex;align-items:center;gap:6px;margin-right:16px}
 #register-form fieldset{border:1px solid #d8c69c}#register-form button:disabled{opacity:.55;cursor:default}

@@ -1,5 +1,5 @@
-// ART MEMORY Activity 和風デザイン: 縁側ホーム＋閲覧・詳細（検索・絞り込み・お気に入り維持）
-// 登録は画面の入口とフォーム見た目まで（実登録は次段階）、遊びは準備中、詳細の志乃コメントは定型文（AI総評は将来）
+// ART MEMORY Activity 和風デザイン: 縁側ホーム＋登録・閲覧・詳細（検索・絞り込み・お気に入り維持）
+// 登録は既存マスタ選択を基本にし、新規作成は明示操作＋似た名前の確認を挟む（表記ゆれ防止）。遊びは準備中。
 // - Discord内: Embedded App SDKで認可コード取得 → Edge Functionで許可リスト照合＋データ取得
 // - Discord外 / ?mock=1 / Client ID未設定: モックデータで見た目確認（お気に入りは画面内だけで切り替え）
 const config = window.ART_MEMORY_CONFIG || {};
@@ -24,17 +24,15 @@ function showView(name) {
   if (name === "browse") renderGallery();
 }
 document.querySelectorAll("[data-go]").forEach((el) => el.addEventListener("click", () => showView(el.dataset.go)));
-// 登録フォーム: 進捗に合わせて志乃の吹き出しを変える（実登録は次段階）
+// 登録フォーム: 進捗に合わせて志乃の吹き出しを変える
 const regComment = document.getElementById("register-comment");
-const regMessages = { "reg-image": "どのような作品を登録なされますか？", "reg-title": "題名を教えてくださいね。", "reg-author": "描かれた方のお名前も、大切に覚えます。", "reg-related": "元になった作品があれば、教えてください。", "reg-characters": "描かれている方々のお名前ですね。", "reg-tags": "探しやすいよう、目印を付けましょう。", "reg-description": "作品への思いも、添えられますよ。" };
+const regMessages = { "reg-image": "どのような作品を登録なされますか？", "reg-title": "題名を教えてくださいね。", "reg-author-select": "描かれた方のお名前も、大切に覚えます。", "reg-author-new": "新しい方のお名前ですね。表記を確認しましょう。", "reg-related-new": "元になった作品があれば、教えてください。", "reg-character-new": "描かれている方々のお名前ですね。", "reg-tag-new": "探しやすいよう、目印を付けましょう。", "reg-description": "作品への思いも、添えられますよ。" };
 for (const [id, msg] of Object.entries(regMessages)) document.getElementById(id).addEventListener("focus", () => { regComment.textContent = msg; });
-document.getElementById("reg-image").addEventListener("change", (ev) => {
-  const file = ev.target.files[0]; const img = document.getElementById("reg-preview");
-  if (!file) { img.hidden = true; return; }
-  img.src = URL.createObjectURL(file); img.hidden = false;
-  regComment.textContent = "拝見しました。題名を教えてくださいね。";
-});
-document.getElementById("register-form").addEventListener("submit", (ev) => ev.preventDefault());
+document.querySelectorAll('input[name="reg-kind"]').forEach((el) => el.addEventListener("change", () => {
+  regComment.textContent = el.value === "ファンアート" && el.checked
+    ? "ファンアートですね。元ネタも選べますよ。"
+    : "オリジナルですね。大切に預かります。";
+}));
 const filterEls = {
   author: document.getElementById("filter-author"),
   related: document.getElementById("filter-related"),
@@ -44,12 +42,32 @@ const filterEls = {
 let accessToken = null;
 let artworks = [];
 let favoritesOnly = false;
+let currentUser = null;
+let masters = { authors: [], relatedWorks: [], characters: [], tags: [] };
+const pendingNew = { relatedWorks: [], characters: [], tags: [] };
+let confirmedSimilarAuthor = "";
+const MASTER_UI = {
+  relatedWorks: { label: "元ネタ", list: "reg-related-list", pending: "reg-related-pending", input: "reg-related-new", warning: "reg-related-warning" },
+  characters: { label: "キャラクター", list: "reg-character-list", pending: "reg-character-pending", input: "reg-character-new", warning: "reg-character-warning" },
+  tags: { label: "タグ", list: "reg-tag-list", pending: "reg-tag-pending", input: "reg-tag-new", warning: "reg-tag-warning" },
+};
 
 const MOCK = [
   { id: "mock-1", seq: 1, title: "モック作品1", author: "作者A", registeredBy: "作者A", description: "見た目確認用のモックです。", imageUrl: null, tags: ["オリジナル"], characters: [], relatedWorks: [], comments: [], isFavorite: true },
   { id: "mock-2", seq: 2, title: "モック作品2", author: "作者B", registeredBy: "作者B", description: "", imageUrl: null, tags: ["ファンアート"], characters: ["キャラクターX"], relatedWorks: ["元ネタY"], comments: [{ userName: "作者A", body: "いいね！" }], isFavorite: false },
   { id: "mock-3", seq: 3, title: "夕焼けの練習", author: "作者A", registeredBy: "作者A", description: "", imageUrl: null, tags: ["オリジナル", "水彩"], characters: [], relatedWorks: [], comments: [], isFavorite: false },
 ];
+
+const MOCK_MASTERS = {
+  authors: ["作者A", "作者B"],
+  relatedWorks: [{ id: "mock-related-y", name: "元ネタY", aliases: [] }],
+  characters: [{ id: "mock-character-x", name: "キャラクターX", aliases: [], relatedWorkIds: ["mock-related-y"], relatedWorkNames: ["元ネタY"] }],
+  tags: [
+    { id: "mock-tag-original", name: "オリジナル", aliases: [] },
+    { id: "mock-tag-fanart", name: "ファンアート", aliases: [] },
+    { id: "mock-tag-watercolor", name: "水彩", aliases: [] },
+  ],
+};
 
 // Edge Functionが返すSupabaseの絶対URLはDiscordのCSPで弾かれるため、
 // URLマッピング(/supabase)経由のプロキシ相対URLに書き換える
@@ -108,6 +126,329 @@ function renderGallery() {
     </button>`).join("") || "<p>条件に合う作品がありません。</p>";
   galleryEl.querySelectorAll(".card").forEach((el) => el.addEventListener("click", () => showDetail(el.dataset.id)));
 }
+
+
+// ===== 作品登録（表記ゆれ防止） =====
+// Bot側と同じ考え方: 正規化（NFKC・空白・大小文字）で完全一致する名前は既存を使い、
+// かな揺れ・部分一致で似ている名前は候補を提示して確認する。自動統合はしない。
+function normalizeName(value) {
+  return String(value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+}
+function cleanName(value) {
+  return String(value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ");
+}
+function normalizeKana(value) {
+  return normalizeName(value).replace(/[ァ-ヶ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+}
+function namesOf(item) {
+  return [item.name, ...(item.aliases || [])].filter(Boolean);
+}
+function exactMaster(name, items) {
+  const target = normalizeName(name);
+  return items.find((item) => namesOf(item).some((n) => normalizeName(n) === target)) || null;
+}
+function similarMasters(name, items) {
+  const target = normalizeKana(name);
+  if (!target) return [];
+  const exact = exactMaster(name, items);
+  return items.filter((item) => item !== exact && namesOf(item).some((n) => {
+    const candidate = normalizeKana(n);
+    return candidate === target || candidate.includes(target) || target.includes(candidate);
+  })).slice(0, 5);
+}
+function deriveMastersFromArtworks() {
+  const byName = (names) => uniqueSorted(names).map((name) => ({ id: `name:${name}`, name, aliases: [] }));
+  return {
+    authors: uniqueSorted(artworks.map((a) => a.author)),
+    relatedWorks: byName(artworks.flatMap((a) => a.relatedWorks || [])),
+    characters: byName(artworks.flatMap((a) => a.characters || [])),
+    tags: byName(artworks.flatMap((a) => a.tags || [])),
+  };
+}
+function checkedMasterIds(kind) {
+  return [...document.querySelectorAll(`#${MASTER_UI[kind].list} input[type="checkbox"]:checked`)].map((el) => el.value);
+}
+function renderPending(kind) {
+  const el = document.getElementById(MASTER_UI[kind].pending);
+  el.innerHTML = pendingNew[kind].map((item, i) =>
+    `<span class="pending-chip">新しい${MASTER_UI[kind].label}：${esc(item.name)}<button type="button" data-remove-pending="${kind}:${i}">取り消す</button></span>`).join("");
+  el.querySelectorAll("[data-remove-pending]").forEach((btn) => btn.addEventListener("click", () => {
+    pendingNew[kind].splice(Number(btn.dataset.removePending.split(":")[1]), 1);
+    renderPending(kind);
+  }));
+}
+function masterLabel(kind, item) {
+  const notes = [];
+  if (kind === "characters" && (item.relatedWorkNames || []).length) notes.push(`元ネタ：${item.relatedWorkNames.join("、")}`);
+  if ((item.aliases || []).length) notes.push(`別名：${item.aliases.join("、")}`);
+  return `${esc(item.name)}${notes.length ? `<small>${esc(notes.join("／"))}</small>` : ""}`;
+}
+function renderMasterOptions() {
+  const authorSelect = document.getElementById("reg-author-select");
+  const currentAuthor = authorSelect.value;
+  authorSelect.innerHTML = `<option value="">作者を選んでください</option>` +
+    masters.authors.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("") +
+    `<option value="__new">新しい作者を登録する</option>`;
+  authorSelect.value = [...authorSelect.options].some((o) => o.value === currentAuthor) ? currentAuthor : "";
+  document.getElementById("reg-author-new-wrap").hidden = authorSelect.value !== "__new";
+  for (const kind of Object.keys(MASTER_UI)) {
+    const checked = new Set(checkedMasterIds(kind));
+    let items = [...(masters[kind] || [])].sort((a, b) => a.name.localeCompare(b.name, "ja"));
+    if (kind === "tags") items = items.filter((item) => !["オリジナル", "ファンアート"].includes(item.name));
+    document.getElementById(MASTER_UI[kind].list).innerHTML = items.length
+      ? items.map((item) => `<label><input type="checkbox" value="${esc(item.id)}" ${checked.has(item.id) ? "checked" : ""}><span>${masterLabel(kind, item)}</span></label>`).join("")
+      : `<p class="note">登録済みの${MASTER_UI[kind].label}はまだありません。</p>`;
+    renderPending(kind);
+  }
+}
+function showSimilarWarning(kind, name, exact, similars) {
+  const ui = MASTER_UI[kind];
+  const box = document.getElementById(ui.warning);
+  const candidates = exact ? [exact] : similars;
+  box.innerHTML = `<p>${exact
+    ? `「${esc(name)}」は、すでに登録されている${ui.label}「${esc(exact.name)}」と同じ表記です。新しい${ui.label}は作らず、既存のものを使いましょう。`
+    : `「${esc(name)}」に似た${ui.label}が見つかりました。表記ゆれではないか、確認してください。`}</p>
+    <div class="warning-actions">
+      ${candidates.map((item) => `<button type="button" data-use-existing="${esc(item.id)}">既存の「${esc(item.name)}」を使う</button>`).join("")}
+      ${exact ? "" : `<button type="button" data-create-anyway="1">似ていても「${esc(name)}」を新規作成する</button>`}
+      <button type="button" data-cancel-new="1">やめる</button>
+    </div>`;
+  box.hidden = false;
+  regComment.textContent = "似た名前がございます。どちらになさいますか？";
+  box.querySelectorAll("[data-use-existing]").forEach((btn) => btn.addEventListener("click", () => {
+    const checkbox = document.querySelector(`#${ui.list} input[value="${CSS.escape(btn.dataset.useExisting)}"]`);
+    if (checkbox) checkbox.checked = true;
+    document.getElementById(ui.input).value = "";
+    box.hidden = true;
+    regComment.textContent = "既存のものを使いますね。ありがとうございます。";
+  }));
+  const anyway = box.querySelector("[data-create-anyway]");
+  if (anyway) anyway.addEventListener("click", () => {
+    pendingNew[kind].push({ name, confirmSimilar: true });
+    document.getElementById(ui.input).value = "";
+    box.hidden = true;
+    renderPending(kind);
+    regComment.textContent = `新しい${ui.label}として覚えますね。`;
+  });
+  box.querySelector("[data-cancel-new]").addEventListener("click", () => { box.hidden = true; });
+}
+function addNewMaster(kind) {
+  const ui = MASTER_UI[kind];
+  const input = document.getElementById(ui.input);
+  const name = cleanName(input.value);
+  const box = document.getElementById(ui.warning);
+  box.hidden = true;
+  if (!name) { regComment.textContent = `新しい${ui.label}のお名前を教えてください。`; input.focus(); return; }
+  if (pendingNew[kind].some((item) => normalizeName(item.name) === normalizeName(name))) {
+    regComment.textContent = `「${name}」は、すでに新しい${ui.label}として選ばれていますよ。`;
+    return;
+  }
+  const exact = exactMaster(name, masters[kind] || []);
+  const similars = similarMasters(name, masters[kind] || []);
+  if (exact || similars.length) { showSimilarWarning(kind, name, exact, similars); return; }
+  pendingNew[kind].push({ name, confirmSimilar: false });
+  input.value = "";
+  renderPending(kind);
+  regComment.textContent = `新しい${ui.label}として覚えますね。`;
+}
+document.querySelectorAll("[data-add-master]").forEach((btn) =>
+  btn.addEventListener("click", () => addNewMaster(btn.dataset.addMaster)));
+for (const kind of Object.keys(MASTER_UI)) {
+  document.getElementById(MASTER_UI[kind].input).addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") { ev.preventDefault(); addNewMaster(kind); }
+  });
+}
+// 作者: 既存プルダウンが基本。新規名は似た既存作者を確認する
+function authorCandidates(name) {
+  const items = masters.authors.map((author) => ({ id: author, name: author, aliases: [] }));
+  return { exact: exactMaster(name, items), similars: similarMasters(name, items) };
+}
+function checkAuthorWarning() {
+  const select = document.getElementById("reg-author-select");
+  const input = document.getElementById("reg-author-new");
+  const box = document.getElementById("reg-author-warning");
+  document.getElementById("reg-author-new-wrap").hidden = select.value !== "__new";
+  if (select.value !== "__new") { box.hidden = true; return true; }
+  const name = cleanName(input.value);
+  if (!name) { box.hidden = true; return false; }
+  const { exact, similars } = authorCandidates(name);
+  if (!exact && (!similars.length || confirmedSimilarAuthor === name)) { box.hidden = true; return true; }
+  box.innerHTML = `<p>${exact
+    ? `「${esc(name)}」は、すでに登録されている作者「${esc(exact.name)}」と同じ表記です。既存の作者を選んでください。`
+    : `「${esc(name)}」に似た作者が見つかりました。表記ゆれではないか、確認してください。`}</p>
+    <div class="warning-actions">
+      ${(exact ? [exact] : similars).map((item) => `<button type="button" data-use-author="${esc(item.name)}">既存の「${esc(item.name)}」を使う</button>`).join("")}
+      ${exact ? "" : `<button type="button" data-confirm-author="1">似ていても「${esc(name)}」で登録する</button>`}
+    </div>`;
+  box.hidden = false;
+  regComment.textContent = "似たお名前がございます。確認をお願いできますか？";
+  box.querySelectorAll("[data-use-author]").forEach((btn) => btn.addEventListener("click", () => {
+    select.value = btn.dataset.useAuthor;
+    input.value = "";
+    confirmedSimilarAuthor = "";
+    checkAuthorWarning();
+    regComment.textContent = "既存のお名前を使いますね。";
+  }));
+  const confirm = box.querySelector("[data-confirm-author]");
+  if (confirm) confirm.addEventListener("click", () => {
+    confirmedSimilarAuthor = name;
+    box.hidden = true;
+    regComment.textContent = "承知しました。そのお名前で覚えますね。";
+  });
+  return false;
+}
+document.getElementById("reg-author-select").addEventListener("change", checkAuthorWarning);
+document.getElementById("reg-author-new").addEventListener("input", () => {
+  if (confirmedSimilarAuthor !== cleanName(document.getElementById("reg-author-new").value)) confirmedSimilarAuthor = "";
+  checkAuthorWarning();
+});
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+document.getElementById("reg-image").addEventListener("change", (ev) => {
+  const file = ev.target.files[0];
+  const img = document.getElementById("reg-preview");
+  const error = document.getElementById("reg-error");
+  error.hidden = true;
+  if (!file) { img.hidden = true; return; }
+  if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.type) || file.size > MAX_IMAGE_BYTES) {
+    ev.target.value = "";
+    img.hidden = true;
+    error.textContent = "画像はPNG・JPEG・GIF・WebPで、10MB以下のものを選んでください。";
+    error.hidden = false;
+    regComment.textContent = "その画像は預かれませんでした。別のものをお願いできますか？";
+    return;
+  }
+  img.src = URL.createObjectURL(file); img.hidden = false;
+  regComment.textContent = "拝見しました。題名を教えてくださいね。";
+});
+function selectedMasterPayload(kind) {
+  const ids = [];
+  const newItems = [...pendingNew[kind]];
+  for (const id of checkedMasterIds(kind)) {
+    if (id.startsWith("name:")) newItems.push({ name: id.slice(5), confirmSimilar: true });
+    else ids.push(id);
+  }
+  return { ids, newItems };
+}
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",", 2)[1] || "");
+    reader.onerror = () => reject(new Error("画像を読み込めませんでした"));
+    reader.readAsDataURL(file);
+  });
+}
+function resetRegisterForm() {
+  document.getElementById("register-form").reset();
+  document.getElementById("reg-preview").hidden = true;
+  for (const kind of Object.keys(pendingNew)) pendingNew[kind] = [];
+  confirmedSimilarAuthor = "";
+  document.querySelectorAll(".similar-warning").forEach((el) => { el.hidden = true; });
+  document.getElementById("reg-error").hidden = true;
+  renderMasterOptions();
+}
+function mockRegister(payload, file) {
+  const seq = Math.max(0, ...artworks.map((a) => a.seq || 0)) + 1;
+  const addMasters = (kind, selectedIds, newItems) => {
+    const names = selectedIds.map((id) => masters[kind].find((item) => item.id === id)?.name).filter(Boolean);
+    for (const item of newItems) {
+      const existing = exactMaster(item.name, masters[kind]);
+      if (existing) { names.push(existing.name); continue; }
+      const created = { id: `mock-${kind}-${Date.now()}-${names.length}`, name: item.name, aliases: [] };
+      masters[kind].push(created);
+      names.push(created.name);
+    }
+    return [...new Set(names)];
+  };
+  const relatedWorks = addMasters("relatedWorks", payload.relatedWorkIds, payload.newRelatedWorks);
+  const characters = addMasters("characters", payload.characterIds, payload.newCharacters);
+  const tags = addMasters("tags", payload.tagIds, payload.newTags);
+  if (!tags.includes(payload.kind)) tags.push(payload.kind);
+  if (!masters.authors.includes(payload.authorName)) masters.authors.push(payload.authorName);
+  const artwork = {
+    id: `mock-artwork-${Date.now()}`, seq, title: payload.title, author: payload.authorName,
+    registeredBy: "モック表示", description: payload.description,
+    imageUrl: URL.createObjectURL(file), tags, characters, relatedWorks, comments: [], isFavorite: false,
+  };
+  artworks.push(artwork);
+  return artwork;
+}
+document.getElementById("register-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const error = document.getElementById("reg-error");
+  const submit = document.getElementById("reg-submit");
+  error.hidden = true;
+  const file = document.getElementById("reg-image").files[0];
+  const title = cleanName(document.getElementById("reg-title").value);
+  const kind = document.querySelector('input[name="reg-kind"]:checked').value;
+  const authorSelect = document.getElementById("reg-author-select");
+  const authorName = authorSelect.value === "__new"
+    ? cleanName(document.getElementById("reg-author-new").value)
+    : authorSelect.value;
+  const fail = (message) => {
+    error.textContent = message;
+    error.hidden = false;
+    regComment.textContent = "少し確認をお願いできますか？";
+  };
+  if (!file) return fail("画像を選んでください。");
+  if (!title) return fail("タイトルを入力してください。");
+  if (!authorName) return fail("作者を選んでください。");
+  if (authorSelect.value === "__new" && !checkAuthorWarning()) {
+    return fail("似た作者名の確認が済んでいません。既存の作者を使うか、新規でよいか選んでください。");
+  }
+  for (const masterKind of Object.keys(MASTER_UI)) {
+    const pendingName = cleanName(document.getElementById(MASTER_UI[masterKind].input).value);
+    if (pendingName) return fail(`新しい${MASTER_UI[masterKind].label}「${pendingName}」は、まだ追加されていません。「新しい${MASTER_UI[masterKind].label}を追加」を押して、似た名前がないか確認してください。`);
+  }
+  const related = selectedMasterPayload("relatedWorks");
+  const characters = selectedMasterPayload("characters");
+  const tags = selectedMasterPayload("tags");
+  const payload = {
+    kind, title, authorName,
+    author: authorSelect.value === "__new"
+      ? { newName: authorName, confirmSimilar: confirmedSimilarAuthor === authorName }
+      : { existingName: authorName },
+    description: document.getElementById("reg-description").value.trim(),
+    relatedWorkIds: related.ids, newRelatedWorks: related.newItems,
+    characterIds: characters.ids, newCharacters: characters.newItems,
+    tagIds: tags.ids, newTags: tags.newItems,
+  };
+  submit.disabled = true;
+  submit.textContent = "登録しています…";
+  regComment.textContent = "大切に預かりますね。少しお待ちください。";
+  try {
+    let artwork;
+    if (!accessToken) {
+      artwork = mockRegister(payload, file);
+      statusEl.textContent = "モック表示のため、実データには保存していません。";
+      statusEl.hidden = false;
+    } else {
+      const image = { name: file.name, type: file.type, dataBase64: await readFileAsBase64(file) };
+      const res = await fetch(config.apiBase, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accessToken, action: "registerArtwork", artwork: payload, image }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const candidates = (data.candidates || []).map((c) => `${c.type}「${c.name}」`).join("、");
+        throw new Error((data.error || data.message || "登録に失敗しました") + (candidates ? `（似た候補：${candidates}）` : ""));
+      }
+      artwork = data.artwork;
+      if (data.masters) masters = data.masters;
+      const existingIndex = artworks.findIndex((a) => a.id === artwork.id);
+      if (existingIndex >= 0) artworks[existingIndex] = artwork; else artworks.push(artwork);
+      artworks.sort((a, b) => (a.seq || 0) - (b.seq || 0));
+    }
+    fillFilterOptions();
+    resetRegisterForm();
+    regComment.textContent = "作品を登録しました。大切に預かりますね。";
+    await showDetail(artwork.id);
+  } catch (e) {
+    fail(e.message);
+  } finally {
+    submit.disabled = false;
+    submit.textContent = "登録する";
+  }
+});
 
 async function toggleFavorite(a) {
   if (accessToken) {
@@ -179,7 +520,8 @@ async function init() {
   const mock = new URLSearchParams(location.search).has("mock") || !config.discordClientId;
   if (mock) {
     artworks = MOCK.map((a) => ({ ...a }));
-    fillFilterOptions(); showView("home");
+    masters = JSON.parse(JSON.stringify(MOCK_MASTERS));
+    fillFilterOptions(); renderMasterOptions(); showView("home");
     statusEl.textContent = "モック表示中（Discord内では実データになります）"; statusEl.hidden = false;
     return;
   }
@@ -194,7 +536,9 @@ async function init() {
     accessToken = data.accessToken;
     await sdk.commands.authenticate({ access_token: accessToken });
     artworks = data.artworks || [];
-    fillFilterOptions();
+    currentUser = data.user || null;
+    masters = data.masters || deriveMastersFromArtworks();
+    fillFilterOptions(); renderMasterOptions();
     showView("home");
   } catch (e) {
     statusEl.textContent = `開けませんでした: ${e.message}（許可リストに入っているか、セットアップ手順を確認してください）`;

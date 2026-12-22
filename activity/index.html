@@ -33,7 +33,7 @@
     </div>
   </section>
 
-  <!-- 登録（見た目まで。実登録は次段階） -->
+  <!-- 登録: 既存マスタ選択を基本にし、新規作成は明示操作＋似た名前の確認を挟む -->
   <section id="view-register" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
@@ -44,20 +44,59 @@
         <button class="back" type="button" data-go="home">← 縁側へ戻る</button>
         <form id="register-form" class="scroll-panel">
           <h2>作品を登録</h2>
-          <label>画像<input id="reg-image" type="file" accept="image/*"></label>
+          <label>画像（必須）<input id="reg-image" type="file" accept="image/png,image/jpeg,image/gif,image/webp" required></label>
           <img id="reg-preview" class="reg-preview" alt="" hidden>
           <fieldset><legend>種別</legend>
             <label class="inline"><input type="radio" name="reg-kind" value="オリジナル" checked> オリジナル</label>
             <label class="inline"><input type="radio" name="reg-kind" value="ファンアート"> ファンアート</label>
+            <p class="note">選んだ種別のタグは、Botでの登録と同じく自動で付きます。</p>
           </fieldset>
-          <label>タイトル<input id="reg-title" type="text" placeholder="作品のタイトル"></label>
-          <label>作者<input id="reg-author" type="text" placeholder="作者名"></label>
-          <label>元ネタ（任意）<input id="reg-related" type="text" placeholder="ファンアートの場合など"></label>
-          <label>キャラクター（任意）<input id="reg-characters" type="text" placeholder="複数ある場合は読点で区切る"></label>
-          <label>タグ（任意）<input id="reg-tags" type="text" placeholder="複数ある場合は読点で区切る"></label>
-          <label>紹介文（任意）<textarea id="reg-description" rows="3"></textarea></label>
-          <p class="note">Activityからの実登録は次段階でつなぎます。今はBotで「しの、メニュー」から登録できます。</p>
-          <button type="submit" disabled>登録する（次段階で有効化）</button>
+          <label>タイトル（必須）<input id="reg-title" type="text" maxlength="200" placeholder="作品のタイトル" required></label>
+          <label>作者（必須）
+            <select id="reg-author-select" required></select>
+          </label>
+          <div id="reg-author-new-wrap" hidden>
+            <label>新しい作者名<input id="reg-author-new" type="text" maxlength="100" placeholder="新しい作者名"></label>
+          </div>
+          <div id="reg-author-warning" class="similar-warning" hidden></div>
+
+          <fieldset class="master-fieldset">
+            <legend>元ネタ（任意・複数選択可）</legend>
+            <div id="reg-related-list" class="master-list"></div>
+            <div id="reg-related-pending" class="pending-list"></div>
+            <div class="new-master-row">
+              <input id="reg-related-new" type="text" maxlength="100" placeholder="新しい元ネタ名" aria-label="新しい元ネタ名">
+              <button type="button" data-add-master="relatedWorks">新しい元ネタを追加</button>
+            </div>
+            <div id="reg-related-warning" class="similar-warning" hidden></div>
+          </fieldset>
+
+          <fieldset class="master-fieldset">
+            <legend>キャラクター（任意・複数選択可）</legend>
+            <div id="reg-character-list" class="master-list"></div>
+            <div id="reg-character-pending" class="pending-list"></div>
+            <div class="new-master-row">
+              <input id="reg-character-new" type="text" maxlength="100" placeholder="新しいキャラクター名" aria-label="新しいキャラクター名">
+              <button type="button" data-add-master="characters">新しいキャラクターを追加</button>
+            </div>
+            <div id="reg-character-warning" class="similar-warning" hidden></div>
+            <p class="note">同名のキャラクターは、元ネタ名を見て選んでください。新しいキャラクターは、選んでいる元ネタに関連付けます。</p>
+          </fieldset>
+
+          <fieldset class="master-fieldset">
+            <legend>タグ（任意・複数選択可）</legend>
+            <div id="reg-tag-list" class="master-list"></div>
+            <div id="reg-tag-pending" class="pending-list"></div>
+            <div class="new-master-row">
+              <input id="reg-tag-new" type="text" maxlength="100" placeholder="新しいタグ名" aria-label="新しいタグ名">
+              <button type="button" data-add-master="tags">新しいタグを追加</button>
+            </div>
+            <div id="reg-tag-warning" class="similar-warning" hidden></div>
+          </fieldset>
+
+          <label>紹介文（任意）<textarea id="reg-description" rows="3" maxlength="2000"></textarea></label>
+          <p id="reg-error" class="reg-error" role="alert" hidden></p>
+          <button id="reg-submit" type="submit">登録する</button>
         </form>
       </div>
     </div>

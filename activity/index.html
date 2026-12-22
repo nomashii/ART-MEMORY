@@ -146,18 +146,60 @@
     </div>
   </section>
 
-  <!-- 遊び -->
+  <!-- 遊び: 今日の一枚＋お題ルーレット枠 -->
   <section id="view-play" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
         <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
-        <p class="speech">遊びの支度をしております。もう少しお待ちくださいね。</p>
+        <p class="speech" id="play-comment">今日は、どんな遊びにいたしましょうか。</p>
       </div>
       <div class="content-area">
         <button class="back" type="button" data-go="home">← 縁側へ戻る</button>
-        <div class="scroll-panel">
+        <div class="scroll-panel play-panel">
           <h2>様々な遊び</h2>
-          <p>準備中です。作者当て「今日の一枚」など、集まれない日でも遊べるものを用意する予定です。</p>
+          <section class="play-block" aria-labelledby="daily-title">
+            <h3 id="daily-title">今日の一枚</h3>
+            <p class="note">毎日一作品だけ出題されます。描かれた方を当ててみてください。回答はその日一度だけ、変更はできません。</p>
+            <div id="daily-body"><p>読み込んでいます…</p></div>
+          </section>
+          <hr class="play-sep">
+          <section class="play-block" aria-labelledby="roulette-title">
+            <h3 id="roulette-title">お題ルーレット</h3>
+            <div class="roulette-grid">
+              <div class="roulette-card">
+                <h4>お題「○○な△△」</h4>
+                <p id="theme-result" class="roulette-result">まだ引いていません</p>
+                <button type="button" id="theme-draw">お題を引く</button>
+                <div class="prompt-add">
+                  <label>○○（様子）<input id="prompt-modifier" type="text" maxlength="50" placeholder="例：眠そうな"></label>
+                  <button type="button" id="prompt-modifier-add">○○を足す</button>
+                </div>
+                <div class="prompt-add">
+                  <label>△△（もの）<input id="prompt-subject" type="text" maxlength="50" placeholder="例：縁側の猫"></label>
+                  <button type="button" id="prompt-subject-add">△△を足す</button>
+                </div>
+                <p class="note" id="prompt-count"></p>
+              </div>
+              <div class="roulette-card">
+                <h4>色パレット</h4>
+                <div id="palette-result" class="palette"></div>
+                <p id="palette-hex" class="note"></p>
+                <button type="button" id="palette-draw">色を引く</button>
+                <button type="button" id="palette-copy">色コードをコピー</button>
+              </div>
+              <div class="roulette-card">
+                <h4>構図・ポーズ</h4>
+                <p id="pose-result" class="roulette-result">まだ引いていません</p>
+                <button type="button" id="pose-draw">構図を引く</button>
+              </div>
+              <div class="roulette-card">
+                <h4>過去作リメイク</h4>
+                <div id="remake-result"><p class="roulette-result">まだ引いていません</p></div>
+                <button type="button" id="remake-draw">過去作を引く</button>
+              </div>
+            </div>
+            <p id="play-error" class="reg-error" role="alert" hidden></p>
+          </section>
         </div>
       </div>
     </div>

@@ -1,6 +1,8 @@
-// ART MEMORY Activity用 Edge Function（登録対応）
+// ART MEMORY Activity用 Edge Function（登録・遊び対応）
 // Discord OAuth認可コード交換 → 許可リスト照合 → 作品一覧・詳細＋署名付き画像URL、
-// お気に入り表示・切り替え、作品登録（既存マスタ選択＋似た名前の確認で表記ゆれ防止）
+// お気に入り表示・切り替え、作品登録（既存マスタ選択＋似た名前の確認で表記ゆれ防止）、
+// 様々な遊び（今日の一枚の回答保存・お題ルーレットのお題追加。保存先は
+// daily_quiz_answers / prompt_words テーブル。未作成の場合は遊び画面だけエラーになる）
 // 秘密情報はすべてシークレット（環境変数）から読む。コードに書かない。
 // 必要なシークレット:
 //   DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET
@@ -431,6 +433,120 @@ async function buildArtworks(userId: string, onlyId?: string) {
   })));
 }
 
+// ===== 様々な遊び（今日の一枚＋お題ルーレット） =====
+// 出題は日付（日本時間）で決まるため、全員に同じ作品が出る。
+// 回答は1日1回だけ保存し、変更できない（仕様）。正解の作者名・タイトルは
+// 回答済みの人にだけ返す（未回答の画面に答えを送らない）。
+function jstDateString() {
+  return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+}
+function hashString(text: string) {
+  let h = 2166136261;
+  for (const ch of text) { h ^= ch.codePointAt(0) ?? 0; h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+function dailyIndex(dateStr: string, count: number, depth = 0): number {
+  if (count <= 1) return 0;
+  let idx = hashString(dateStr) % count;
+  if (depth < 30) {
+    const prev = new Date(`${dateStr}T00:00:00Z`);
+    prev.setUTCDate(prev.getUTCDate() - 1);
+    if (idx === dailyIndex(prev.toISOString().slice(0, 10), count, depth + 1)) idx = (idx + 1) % count;
+  }
+  return idx;
+}
+async function todaysArtwork() {
+  const artworks = await rest("artworks?select=id,seq,title,author,image_path,registered_by_id&order=seq.asc");
+  if (!artworks.length) return { artworks, artwork: null, date: jstDateString() };
+  const date = jstDateString();
+  return { artworks, artwork: artworks[dailyIndex(date, artworks.length)], date };
+}
+async function buildDaily(user: any) {
+  const { artworks, artwork, date } = await todaysArtwork();
+  if (!artwork) return null;
+  const answers = await rest(
+    `daily_quiz_answers?select=user_id,user_name,guessed_author,is_correct,created_at&quiz_date=eq.${date}&order=created_at.asc`);
+  const mine = answers.find((a: any) => String(a.user_id) === String(user.id)) || null;
+  return {
+    date,
+    artwork: { id: artwork.id, seq: artwork.seq, imageUrl: await signedImageUrl(artwork.image_path) },
+    choices: [...new Set(artworks.map((a: any) => a.author).filter(Boolean))]
+      .sort((a: string, b: string) => a.localeCompare(b, "ja")),
+    myAnswer: mine ? { guessedAuthor: mine.guessed_author, isCorrect: !!mine.is_correct } : null,
+    // 他メンバーの回答状況は、答えが割れないよう回答済みの人にだけ見せる
+    answers: mine ? answers.map((a: any) => ({
+      userName: a.user_name, guessedAuthor: a.guessed_author,
+      isCorrect: !!a.is_correct, isMe: String(a.user_id) === String(user.id),
+    })) : [],
+    answeredCount: answers.length,
+    memberCount: ALLOWED.size,
+    correctAuthor: mine ? artwork.author : null,
+    title: mine ? artwork.title : null,
+  };
+}
+async function buildPrompts() {
+  const rows = await rest("prompt_words?select=slot,text&order=created_at.asc");
+  return {
+    modifiers: rows.filter((r: any) => r.slot === "modifier").map((r: any) => r.text),
+    subjects: rows.filter((r: any) => r.slot === "subject").map((r: any) => r.text),
+  };
+}
+async function getPlay(user: any) {
+  const [daily, prompts, mine] = await Promise.all([
+    buildDaily(user),
+    buildPrompts(),
+    rest(`artworks?select=id,seq,title,image_path&registered_by_id=eq.${encodeURIComponent(String(user.id))}&order=seq.asc`),
+  ]);
+  const myArtworks = await Promise.all(mine.map(async (a: any) => ({
+    id: a.id, seq: a.seq, title: a.title, imageUrl: await signedImageUrl(a.image_path),
+  })));
+  return json({ daily, prompts, myArtworks });
+}
+async function answerDaily(body: any, user: any) {
+  const guessedAuthor = cleanName(body.guessedAuthor);
+  const { artworks, artwork, date } = await todaysArtwork();
+  if (!artwork) return json({ error: "出題できる作品がまだありません" }, 400);
+  const choices = [...new Set(artworks.map((a: any) => a.author).filter(Boolean))];
+  if (!choices.includes(guessedAuthor)) return json({ error: "作者の選択肢から選んでください" }, 400);
+  const existing = await rest(
+    `daily_quiz_answers?select=user_id&quiz_date=eq.${date}&user_id=eq.${encodeURIComponent(String(user.id))}`);
+  if (!existing.length) {
+    try {
+      await restWrite("daily_quiz_answers", "POST", {
+        quiz_date: date,
+        user_id: String(user.id),
+        user_name: user.global_name || user.username || null,
+        artwork_id: artwork.id,
+        guessed_author: guessedAuthor,
+        is_correct: guessedAuthor === artwork.author,
+      });
+    } catch (e) {
+      // 同時送信で先に保存されていた場合は、その回答をそのまま返す（変更不可）
+      const again = await rest(
+        `daily_quiz_answers?select=user_id&quiz_date=eq.${date}&user_id=eq.${encodeURIComponent(String(user.id))}`)
+        .catch(() => []);
+      if (!again.length) throw e;
+    }
+  }
+  return json({ daily: await buildDaily(user) });
+}
+async function addPromptWord(body: any, user: any) {
+  const slot = String(body.slot || "");
+  const text = cleanName(body.text);
+  if (!["modifier", "subject"].includes(slot)) return json({ error: "お題の枠が不正です" }, 400);
+  if (!text || text.length > 50) return json({ error: "お題は50文字以内で入力してください" }, 400);
+  const rows = await rest(`prompt_words?select=text&slot=eq.${slot}`);
+  if (rows.some((r: any) => normalizeName(r.text) === normalizeName(text))) {
+    return json({ error: `「${text}」は、すでにお題に入っています` }, 409);
+  }
+  await restWrite("prompt_words", "POST", {
+    id: crypto.randomUUID(), slot, text,
+    created_by_id: String(user.id),
+    created_by_name: user.global_name || user.username || null,
+  });
+  return json({ prompts: await buildPrompts() });
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
   if (!CLIENT_ID || !CLIENT_SECRET || ALLOWED.size === 0) return json({ error: "サーバー設定が未完了です（シークレットを確認してください）" }, 500);
@@ -454,6 +570,15 @@ Deno.serve(async (req) => {
   if (!ALLOWED.has(String(user.id))) return json({ error: "このギャラリーはメンバーだけが見られます" }, 403);
 
   try {
+    if (body.action === "getPlay") {
+      return await getPlay(user);
+    }
+    if (body.action === "answerDaily") {
+      return await answerDaily(body, user);
+    }
+    if (body.action === "addPromptWord") {
+      return await addPromptWord(body, user);
+    }
     if (body.action === "registerArtwork") {
       return await registerArtwork(body, user);
     }

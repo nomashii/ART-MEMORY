@@ -368,6 +368,47 @@ const createDataStore = (baseDir, options = {}) => {
     // 短時間の連続読み込みで何度も全テーブルを引かないための控え
     let snapshotCache = null;
     let snapshotCacheAt = 0;
+    // Botが最後に読み込んだ時点で存在を知っていたID・組。
+    // Activity側で後から増えた作品・マスタを、Botの全件保存の
+    // 差分同期が「削除された」と誤認して消さないための記録。
+    const knownIds = {
+        artworks: new Set(), relatedWorks: new Set(),
+        characters: new Set(), tags: new Set(), comments: new Set()
+    };
+    const knownPairs = {
+        artwork_related_works: new Set(),
+        artwork_characters: new Set(),
+        artwork_tags: new Set(),
+        character_related_works: new Set(),
+        favorites: new Set()
+    };
+    const pairKey = (row, fieldA, fieldB) =>
+        `${row[fieldA]}\n${row[fieldB]}`;
+    const rememberSnapshot = (tables) => {
+        knownIds.artworks = new Set((tables.artworks || []).map(r => r.id));
+        knownIds.relatedWorks =
+            new Set((tables.related_works || []).map(r => r.id));
+        knownIds.characters =
+            new Set((tables.characters || []).map(r => r.id));
+        knownIds.tags = new Set((tables.tags || []).map(r => r.id));
+        knownIds.comments =
+            new Set((tables.comments || []).map(r => r.id));
+        knownPairs.artwork_related_works = new Set(
+            (tables.artwork_related_works || []).map(r =>
+                pairKey(r, 'artwork_id', 'related_work_id')));
+        knownPairs.artwork_characters = new Set(
+            (tables.artwork_characters || []).map(r =>
+                pairKey(r, 'artwork_id', 'character_id')));
+        knownPairs.artwork_tags = new Set(
+            (tables.artwork_tags || []).map(r =>
+                pairKey(r, 'artwork_id', 'tag_id')));
+        knownPairs.character_related_works = new Set(
+            (tables.character_related_works || []).map(r =>
+                pairKey(r, 'character_id', 'related_work_id')));
+        knownPairs.favorites = new Set(
+            (tables.favorites || []).map(r =>
+                pairKey(r, 'user_id', 'artwork_id')));
+    };
     const SNAPSHOT_TTL_MS = 3000;
     // 書き込み同期を順番に実行する
     let writeQueue = Promise.resolve();
@@ -382,15 +423,27 @@ const createDataStore = (baseDir, options = {}) => {
     };
 
     const request = async (method, urlPath, options = {}) => {
-        const response = await fetchImpl(`${url}${urlPath}`, {
-            method,
-            headers: {
-                apikey: serviceRoleKey,
-                Authorization: `Bearer ${serviceRoleKey}`,
-                ...(options.headers || {})
-            },
-            body: options.body
-        });
+        // タイムアウトが無いと通信が詰まったときにBotの操作キュー
+        // 全体が止まり、無反応になってしまう。一定時間で打ち切り、
+        // JSON方式へのフォールバックに回す。
+        const controller = new AbortController();
+        const timer = setTimeout(
+            () => controller.abort(), options.timeoutMs || 15000);
+        let response;
+        try {
+            response = await fetchImpl(`${url}${urlPath}`, {
+                method,
+                headers: {
+                    apikey: serviceRoleKey,
+                    Authorization: `Bearer ${serviceRoleKey}`,
+                    ...(options.headers || {})
+                },
+                body: options.body,
+                signal: controller.signal
+            });
+        } finally {
+            clearTimeout(timer);
+        }
         if (options.binary) {
             if (!response.ok) {
                 const text = await response.text();
@@ -455,7 +508,10 @@ const createDataStore = (baseDir, options = {}) => {
         const keyOf = row => `${row[fieldA]}\n${row[fieldB]}`;
         const desiredKeys = new Set(desired.map(keyOf));
         const existingKeys = new Set(existing.map(keyOf));
+        const known = knownPairs[table];
         for (const row of existing) {
+            // Botが知らない組（Activity側で増えた分）は消さない
+            if (known && !known.has(keyOf(row))) continue;
             if (!desiredKeys.has(keyOf(row))) {
                 await deleteRows(
                     table,
@@ -465,6 +521,13 @@ const createDataStore = (baseDir, options = {}) => {
         }
         const added = desired.filter(row => !existingKeys.has(keyOf(row)));
         await upsertRows(table, added, `${fieldA},${fieldB}`);
+        if (knownPairs[table]) {
+            knownPairs[table] = new Set([
+                ...desiredKeys,
+                ...existing.map(keyOf).filter(key =>
+                    known && !known.has(key))
+            ]);
+        }
     };
 
     const uploadImage = async (storagePath, bytes, contentType) => {
@@ -521,7 +584,7 @@ const createDataStore = (baseDir, options = {}) => {
                 const bytes = await request(
                     'GET',
                     `/storage/v1/object/${BUCKET}/${row.image_path}`,
-                    { binary: true });
+                    { binary: true, timeoutMs: 60000 });
                 await fs.mkdir(jsonStore.UPLOAD_DIR, { recursive: true });
                 await fs.writeFile(dest, bytes);
             } catch (error) {
@@ -538,6 +601,7 @@ const createDataStore = (baseDir, options = {}) => {
             return snapshotCache;
         }
         const tables = await loadTables();
+        rememberSnapshot(tables);
         // imageFile補完用に手元のJSON作品一覧を読む（無ければ空）
         let localArtworks = [];
         try {
@@ -613,13 +677,22 @@ const createDataStore = (baseDir, options = {}) => {
     const idList = (value) =>
         Array.isArray(value) ? [...new Set(value.filter(Boolean))] : [];
 
-    const syncMaster = async (table, items, toRow) => {
+    const syncMaster = async (table, items, toRow, knownKey) => {
         const existing = await fetchTable(table, 'created_at.asc');
         const desiredIds = new Set(items.map(item => item.id));
         await upsertRows(table, items.map(toRow), 'id');
+        const known = knownKey ? knownIds[knownKey] : null;
         await deleteByIds(
             table,
-            existing.map(row => row.id).filter(id => !desiredIds.has(id)));
+            existing.map(row => row.id).filter(id =>
+                !desiredIds.has(id) && (!known || known.has(id))));
+        if (knownKey) {
+            knownIds[knownKey] = new Set([
+                ...desiredIds,
+                ...existing.map(row => row.id).filter(id =>
+                    known && !known.has(id))
+            ]);
+        }
     };
 
     const syncArtworks = async (artworks) => {
@@ -703,7 +776,13 @@ const createDataStore = (baseDir, options = {}) => {
             'artwork_id', 'tag_id');
 
         // 削除された作品（中間テーブル・お気に入り・コメントはcascade）
-        const removed = existing.filter(row => !desiredIds.has(row.id));
+        const removed = existing.filter(row =>
+            !desiredIds.has(row.id) && knownIds.artworks.has(row.id));
+        knownIds.artworks = new Set([
+            ...desiredIds,
+            ...existing.map(row => row.id).filter(id =>
+                !knownIds.artworks.has(id))
+        ]);
         await deleteByIds('artworks', removed.map(row => row.id));
         for (const row of removed) {
             await deleteImage(row.image_path);
@@ -728,14 +807,14 @@ const createDataStore = (baseDir, options = {}) => {
                 name: item.name,
                 aliases: Array.isArray(item.aliases) ? item.aliases : [],
                 created_at: createdAtOf(item)
-            }));
+            }), 'relatedWorks');
         } else if (key === 'characters') {
             await syncMaster('characters', items, item => ({
                 id: item.id,
                 name: item.name,
                 aliases: Array.isArray(item.aliases) ? item.aliases : [],
                 created_at: createdAtOf(item)
-            }));
+            }), 'characters');
             const relatedWorks =
                 await fetchTable('related_works', 'created_at.asc');
             const relatedIds = new Set(relatedWorks.map(row => row.id));
@@ -756,7 +835,7 @@ const createDataStore = (baseDir, options = {}) => {
                 id: item.id,
                 name: item.name,
                 created_at: createdAtOf(item)
-            }));
+            }), 'tags');
         } else if (key === 'favorites') {
             const artworks = await fetchTable('artworks', 'seq.asc');
             const artworkIds = new Set(artworks.map(row => row.id));
@@ -783,7 +862,7 @@ const createDataStore = (baseDir, options = {}) => {
                     user_name: item.userName || null,
                     body: item.comment,
                     created_at: createdAtOf(item)
-                }));
+                }), 'comments');
         }
     };
 

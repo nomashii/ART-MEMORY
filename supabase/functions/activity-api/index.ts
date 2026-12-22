@@ -1,9 +1,11 @@
 // ART MEMORY Activity用 Edge Function（登録・遊び対応）
 // Discord OAuth認可コード交換 → 許可リスト照合 → 作品一覧・詳細＋署名付き画像URL、
 // お気に入り表示・切り替え、作品登録（既存マスタ選択＋似た名前の確認で表記ゆれ防止）、
-// 様々な遊び（今日の一枚の回答保存・お題ルーレットのお題追加・線画交換。保存先は
-// daily_quiz_answers / prompt_words / line_art_entries テーブル。未作成の場合は該当画面だけエラーになる）
-// ジグソーパズル・神経衰弱は画面側だけで動く（保存なし）。
+// 様々な遊び（今日の一枚の回答保存・お題ルーレットのお題追加・線画交換・
+// 絵しりとり・もしも○○だったらの条件。保存先は daily_quiz_answers /
+// prompt_words / line_art_entries / shiritori_entries / whatif_conditions
+// テーブル。未作成の場合は該当画面だけエラーになる）
+// ジグソーパズル・神経衰弱・スポイトクイズ・トリミング当ては画面側だけで動く（保存なし）。
 // 背景音楽（BGM）は公開リポジトリに音源を置かず、非公開Storage
 // artwork-images バケットの bgm/n72.mp3 を署名付きURLで返す（無ければ null）。
 // 秘密情報はすべてシークレット（環境変数）から読む。コードに書かない。
@@ -685,6 +687,103 @@ async function postLineArt(body: any, user: any) {
   return json({ artwork: data.artwork, lineArts });
 }
 
+
+// ===== 絵しりとり・もしも○○だったら =====
+// ゆるい判定: 小さい文字・長音・カタカナ/ひらがなの揺れを吸収する（画面側と同じ）
+function kanaKey(ch: string) {
+  let c = String(ch || "").normalize("NFKC");
+  c = c.replace(/[ァ-ヶ]/g, (x) => String.fromCharCode(x.charCodeAt(0) - 0x60));
+  const small: Record<string, string> = {
+    "ぁ": "あ", "ぃ": "い", "ぅ": "う", "ぇ": "え", "ぉ": "お",
+    "っ": "つ", "ゃ": "や", "ゅ": "ゆ", "ょ": "よ", "ゎ": "わ",
+  };
+  return small[c] || c;
+}
+function shiritoriEnds(word: string) {
+  const w = String(word || "").normalize("NFKC").trim().replace(/[、。！？!?・\s]+$/u, "");
+  const chars = [...w];
+  if (!chars.length) return { first: "", last: "" };
+  let last = chars[chars.length - 1];
+  if (last === "ー" && chars.length > 1) last = chars[chars.length - 2];
+  return { first: kanaKey(chars[0]), last: kanaKey(last) };
+}
+async function buildShiritori() {
+  const rows = await rest(
+    "shiritori_entries?select=id,word,image_path,created_by_name,created_at&order=created_at.asc");
+  return await Promise.all(rows.map(async (r: any) => ({
+    id: r.id, word: r.word,
+    imageUrl: await signedImageUrl(r.image_path),
+    createdByName: r.created_by_name || null,
+    createdAt: r.created_at || null,
+  })));
+}
+async function postShiritori(body: any, user: any) {
+  const word = cleanName(body.word);
+  if (!word || word.length > 50) return json({ error: "言葉は50文字以内で入力してください" }, 400);
+  if (shiritoriEnds(word).last === "ん") {
+    return json({ error: "「ん」で終わると続かなくなってしまいます。別の言葉にしましょう" }, 400);
+  }
+  const rows = await rest("shiritori_entries?select=word&order=created_at.desc&limit=1");
+  const lastWord = rows[0]?.word || "";
+  if (lastWord && shiritoriEnds(lastWord).last !== shiritoriEnds(word).first) {
+    return json({
+      error: `「${shiritoriEnds(lastWord).last}」から始まる言葉にしてください（今の言葉は「${word}」です）`,
+    }, 409);
+  }
+  const match = String(body.imageDataUrl || "").match(/^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return json({ error: "画像はPNG・JPEG・GIF・WebPを選んでください" }, 400);
+  const bytes = decodeBase64(match[2]);
+  if (bytes.length > MAX_IMAGE_BYTES) return json({ error: "画像は10MB以下にしてください" }, 400);
+  if (!looksLikeImage(bytes, match[1])) return json({ error: "画像ファイルとして読み取れませんでした" }, 400);
+  const id = crypto.randomUUID();
+  const imagePath = `shiritori/${id}.${IMAGE_TYPES[match[1]]}`;
+  await uploadImage(imagePath, bytes, match[1]);
+  try {
+    await restWrite("shiritori_entries", "POST", {
+      id, word, image_path: imagePath,
+      created_by_id: String(user.id),
+      created_by_name: user.global_name || user.username || null,
+    });
+  } catch (e) {
+    await deleteImage(imagePath);
+    throw e;
+  }
+  return json({ entries: await buildShiritori() });
+}
+async function buildWhatIf() {
+  const rows = await rest(
+    "whatif_conditions?select=id,text,created_by_name&order=created_at.asc");
+  return rows.map((r: any) => ({
+    id: r.id, text: r.text, createdByName: r.created_by_name || null,
+  }));
+}
+async function addWhatIfCondition(body: any, user: any) {
+  const text = cleanName(body.text);
+  if (!text || text.length > 50) return json({ error: "条件は50文字以内で入力してください" }, 400);
+  const rows = await rest("whatif_conditions?select=text");
+  if (rows.some((r: any) => normalizeName(r.text) === normalizeName(text))) {
+    return json({ error: `「${text}」は、すでに条件に入っています` }, 409);
+  }
+  await restWrite("whatif_conditions", "POST", {
+    id: crypto.randomUUID(), text,
+    created_by_id: String(user.id),
+    created_by_name: user.global_name || user.username || null,
+  });
+  return json({ conditions: await buildWhatIf() });
+}
+async function deleteWhatIfCondition(body: any) {
+  // 3人グループ前提で、許可リストのメンバーなら誰でも消せる。
+  // 初期の条件はコード内（画面側）にあるため、ここでは消えない。
+  const id = String(body.id || "");
+  if (!UUID_RE.test(id)) {
+    return json({ error: "消す条件が指定されていません。画面を開き直してください" }, 400);
+  }
+  const rows = await rest(`whatif_conditions?select=id&id=eq.${encodeURIComponent(id)}`);
+  if (!rows.length) return json({ error: "その条件は、すでに消えています。画面を開き直してください" }, 404);
+  await restWrite(`whatif_conditions?id=eq.${encodeURIComponent(id)}`, "DELETE");
+  return json({ conditions: await buildWhatIf() });
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
   if (!CLIENT_ID || !CLIENT_SECRET || ALLOWED.size === 0) return json({ error: "サーバー設定が未完了です（シークレットを確認してください）" }, 500);
@@ -728,6 +827,21 @@ Deno.serve(async (req) => {
     }
     if (body.action === "postLineArt") {
       return await postLineArt(body, user);
+    }
+    if (body.action === "getShiritori") {
+      return json({ entries: await buildShiritori() });
+    }
+    if (body.action === "postShiritori") {
+      return await postShiritori(body, user);
+    }
+    if (body.action === "getWhatIf") {
+      return json({ conditions: await buildWhatIf() });
+    }
+    if (body.action === "addWhatIfCondition") {
+      return await addWhatIfCondition(body, user);
+    }
+    if (body.action === "deleteWhatIfCondition") {
+      return await deleteWhatIfCondition(body);
     }
     if (body.action === "registerArtwork") {
       return await registerArtwork(body, user);

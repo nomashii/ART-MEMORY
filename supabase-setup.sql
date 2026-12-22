@@ -231,3 +231,40 @@ create index if not exists line_art_entries_kind_idx
 alter table public.line_art_entries enable row level security;
 
 grant all on table public.line_art_entries to service_role;
+
+-- ============================================================
+-- 遊び追加（絵しりとり・もしも○○だったら）用テーブル
+-- このファイル全体を再実行しても既存データは消えません。
+-- スポイトクイズ・トリミング当ては画面側だけで動くため保存先はありません。
+-- ============================================================
+
+-- 絵しりとりのログ（非同期・制限時間なし。画像は非公開Storageの shiritori/ 配下）
+create table if not exists public.shiritori_entries (
+    id uuid primary key,
+    word text not null,
+    image_path text,
+    created_by_id text,
+    created_by_name text,
+    created_at timestamptz not null default now()
+);
+create index if not exists shiritori_entries_created_idx
+    on public.shiritori_entries (created_at);
+
+-- もしも○○だったらの条件（誰でも追加・削除できる）
+create table if not exists public.whatif_conditions (
+    id uuid primary key,
+    text text not null,
+    created_by_id text,
+    created_by_name text,
+    created_at timestamptz not null default now()
+);
+create unique index if not exists whatif_conditions_text_idx
+    on public.whatif_conditions (lower(text));
+
+alter table public.shiritori_entries enable row level security;
+alter table public.whatif_conditions enable row level security;
+
+grant all on table
+    public.shiritori_entries,
+    public.whatif_conditions
+to service_role;

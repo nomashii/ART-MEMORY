@@ -146,25 +146,56 @@
     </div>
   </section>
 
-  <!-- 遊び: 今日の一枚＋お題ルーレット枠 -->
+  <!-- 遊び選択: 今後遊びを増やす時はここに巻物を足す -->
   <section id="view-play" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
         <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
-        <p class="speech" id="play-comment">今日は、どんな遊びにいたしましょうか。</p>
+        <p class="speech play-speech" id="play-comment">今日は、どんな遊びにいたしましょうか。</p>
       </div>
       <div class="content-area">
         <button class="back" type="button" data-go="home">← 縁側へ戻る</button>
+        <nav class="scroll-menu play-menu" aria-label="遊びの入口">
+          <button class="scroll" type="button" data-go="play-daily"><span>今日の一枚</span></button>
+          <button class="scroll" type="button" data-go="play-roulette"><span>お題ルーレット</span></button>
+        </nav>
+      </div>
+    </div>
+  </section>
+
+  <!-- 遊び: 今日の一枚 -->
+  <section id="view-play-daily" class="view" hidden>
+    <div class="stage">
+      <div class="shino-area">
+        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <p class="speech play-speech" id="daily-comment">今日の一枚です。描かれた方を当ててみてくださいね。</p>
+      </div>
+      <div class="content-area">
+        <button class="back" type="button" data-go="play">← 遊びの入口へ戻る</button>
         <div class="scroll-panel play-panel">
-          <h2>様々な遊び</h2>
-          <section class="play-block" aria-labelledby="daily-title">
-            <h3 id="daily-title">今日の一枚</h3>
+          <h2>今日の一枚</h2>
+          <section class="play-block" aria-label="今日の一枚">
             <p class="note">毎日一作品だけ出題されます。描かれた方を当ててみてください。回答はその日一度だけ、変更はできません。</p>
             <div id="daily-body"><p>読み込んでいます…</p></div>
+            <p class="play-error reg-error" role="alert" hidden></p>
           </section>
-          <hr class="play-sep">
-          <section class="play-block" aria-labelledby="roulette-title">
-            <h3 id="roulette-title">お題ルーレット</h3>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 遊び: お題ルーレット -->
+  <section id="view-play-roulette" class="view" hidden>
+    <div class="stage">
+      <div class="shino-area">
+        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <p class="speech play-speech" id="roulette-comment">お題を引いて、描くきっかけにいたしましょう。</p>
+      </div>
+      <div class="content-area">
+        <button class="back" type="button" data-go="play">← 遊びの入口へ戻る</button>
+        <div class="scroll-panel play-panel">
+          <h2>お題ルーレット</h2>
+          <section class="play-block" aria-label="お題ルーレット">
             <div class="roulette-grid">
               <div class="roulette-card">
                 <h4>お題「○○な△△」</h4>
@@ -198,7 +229,7 @@
                 <button type="button" id="remake-draw">過去作を引く</button>
               </div>
             </div>
-            <p id="play-error" class="reg-error" role="alert" hidden></p>
+            <p class="play-error reg-error" role="alert" hidden></p>
           </section>
         </div>
       </div>

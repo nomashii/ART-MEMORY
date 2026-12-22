@@ -11,7 +11,7 @@ const detailBody = document.getElementById("detail-body");
 const searchEl = document.getElementById("search");
 const resultCountEl = document.getElementById("result-count");
 const favoritesBtn = document.getElementById("filter-favorites");
-const views = { home: document.getElementById("view-home"), register: document.getElementById("view-register"), browse: document.getElementById("view-browse"), play: document.getElementById("view-play"), detail: detailEl };
+const views = { home: document.getElementById("view-home"), register: document.getElementById("view-register"), browse: document.getElementById("view-browse"), play: document.getElementById("view-play"), "play-daily": document.getElementById("view-play-daily"), "play-roulette": document.getElementById("view-play-roulette"), detail: detailEl };
 const HOME_COMMENTS = [
   "いらっしゃいませ。今日はどの作品に会いに来られましたか？",
   "作品だけでなく、その作品を作った人のことも、きちんと覚えておりますよ。",
@@ -22,7 +22,7 @@ function showView(name) {
   for (const [key, el] of Object.entries(views)) el.hidden = key !== name;
   if (name === "home") document.getElementById("home-comment").textContent = HOME_COMMENTS[Math.floor(Math.random() * HOME_COMMENTS.length)];
   if (name === "browse") renderGallery();
-  if (name === "play") loadPlay();
+  if (name === "play-daily" || name === "play-roulette") loadPlay();
 }
 document.querySelectorAll("[data-go]").forEach((el) => el.addEventListener("click", () => showView(el.dataset.go)));
 // 登録フォーム: 進捗に合わせて志乃の吹き出しを変える
@@ -550,8 +550,11 @@ document.getElementById("filter-clear").addEventListener("click", () => {
 // ===== 様々な遊び（今日の一枚＋お題ルーレット枠） =====
 // 回答とお題の追加はEdge Function経由で保存する。未対応版・テーブル未作成でも
 // ギャラリー自体は開けるよう、遊び画面を開いた時だけ読み込む。
-const playComment = document.getElementById("play-comment");
-const playError = document.getElementById("play-error");
+// 選択・今日の一枚・お題ルーレットの各画面に吹き出しとエラー欄があるため、まとめて更新する
+const playSpeeches = document.querySelectorAll(".play-speech");
+const playErrors = document.querySelectorAll(".play-error");
+function setPlayComment(text) { playSpeeches.forEach((el) => { el.textContent = text; }); }
+function clearPlayError() { playErrors.forEach((el) => { el.hidden = true; }); }
 let playData = null;
 let playLoaded = false;
 let currentPalette = [];
@@ -559,8 +562,7 @@ const DEFAULT_MODIFIERS = ["眠そうな", "夕焼け色の", "雨上がりの",
 const DEFAULT_SUBJECTS = ["縁側の猫", "図書館の少女", "旅する画家", "紫陽花の妖精", "放課後の教室", "海辺の灯台", "和服の剣士", "小さな喫茶店"];
 const POSES = ["見上げる構図で", "振り返る瞬間を", "横顔を大きく", "背中越しに景色を入れて", "俯瞰（上から）で", "あおり（下から）で", "手を伸ばすポーズで", "座ってくつろぐ姿を", "走り出す一瞬を", "二人並んで座る姿を", "窓の光を背に受けて", "アップと引きの対比で"];
 function playFail(message) {
-  playError.textContent = message;
-  playError.hidden = false;
+  playErrors.forEach((el) => { el.textContent = message; el.hidden = false; });
 }
 function jstDateString(offsetDays = 0) {
   const now = new Date(Date.now() + 9 * 3600 * 1000 + offsetDays * 86400 * 1000);
@@ -610,7 +612,7 @@ async function playApi(payload) {
 }
 async function loadPlay(force = false) {
   if (playLoaded && !force) { renderPlay(); return; }
-  playError.hidden = true;
+  clearPlayError();
   try {
     if (!accessToken) {
       if (!playData) playData = mockPlayData();
@@ -659,7 +661,7 @@ function renderDaily() {
     btn.addEventListener("click", () => answerDaily(btn.dataset.dailyChoice, btn)));
 }
 async function answerDaily(guessedAuthor, btn) {
-  playError.hidden = true;
+  clearPlayError();
   btn.disabled = true;
   try {
     if (!accessToken) {
@@ -675,9 +677,9 @@ async function answerDaily(guessedAuthor, btn) {
       if (!data.daily) throw new Error("回答結果を受け取れませんでした。画面を開き直して確認してください。");
       playData.daily = data.daily;
     }
-    playComment.textContent = playData.daily.myAnswer?.isCorrect
+    setPlayComment(playData.daily.myAnswer?.isCorrect
       ? "正解です。作品も、作った方のことも、よく覚えていらっしゃいますね。"
-      : "惜しかったですね。また明日、別の作品でお会いしましょう。";
+      : "惜しかったですね。また明日、別の作品でお会いしましょう。");
     renderDaily();
   } catch (e) {
     btn.disabled = false;
@@ -689,12 +691,12 @@ document.getElementById("theme-draw").addEventListener("click", () => {
   const modifiers = [...DEFAULT_MODIFIERS, ...(playData?.prompts?.modifiers || [])];
   const subjects = [...DEFAULT_SUBJECTS, ...(playData?.prompts?.subjects || [])];
   document.getElementById("theme-result").textContent = `${drawFrom(modifiers)}${drawFrom(subjects)}`;
-  playComment.textContent = "お題を引いてまいりました。どんな作品になるのでしょうね。";
+  setPlayComment("お題を引いてまいりました。どんな作品になるのでしょうね。");
 });
 async function addPromptWord(slot, inputId) {
   const input = document.getElementById(inputId);
   const text = cleanName(input.value);
-  playError.hidden = true;
+  clearPlayError();
   if (!text) { playFail("お題の言葉を入力してください。"); input.focus(); return; }
   try {
     if (!accessToken) {
@@ -709,7 +711,7 @@ async function addPromptWord(slot, inputId) {
       playData.prompts = data.prompts;
     }
     input.value = "";
-    playComment.textContent = `「${text}」を覚えました。次に引くのが楽しみですね。`;
+    setPlayComment(`「${text}」を覚えました。次に引くのが楽しみですね。`);
     renderPlay();
   } catch (e) {
     playFail(e?.message || "お題の追加に失敗しました");
@@ -735,34 +737,34 @@ document.getElementById("palette-draw").addEventListener("click", () => {
   document.getElementById("palette-result").innerHTML =
     currentPalette.map((hex) => `<span style="background:${hex}" title="${hex}"></span>`).join("");
   document.getElementById("palette-hex").textContent = currentPalette.join(" / ");
-  playComment.textContent = "この色の組み合わせはいかがでしょう。";
+  setPlayComment("この色の組み合わせはいかがでしょう。");
 });
 document.getElementById("palette-copy").addEventListener("click", async () => {
   if (!currentPalette.length) { playFail("先に色を引いてください。"); return; }
   try {
     await navigator.clipboard.writeText(currentPalette.join(", "));
-    playComment.textContent = "色コードを写しましたよ。";
+    setPlayComment("色コードを写しましたよ。");
   } catch {
     playFail(`コピーできませんでした。色コードはこちらです：${currentPalette.join(", ")}`);
   }
 });
 document.getElementById("pose-draw").addEventListener("click", () => {
   document.getElementById("pose-result").textContent = drawFrom(POSES);
-  playComment.textContent = "構図のご提案です。無理のない範囲でどうぞ。";
+  setPlayComment("構図のご提案です。無理のない範囲でどうぞ。");
 });
 document.getElementById("remake-draw").addEventListener("click", () => {
   const mine = playData?.myArtworks || [];
   const box = document.getElementById("remake-result");
   if (!mine.length) {
     box.innerHTML = `<p class="roulette-result">あなたの過去作品がまだ見つかりませんでした。</p>`;
-    playComment.textContent = "作品を登録なさると、ここで引けるようになりますよ。";
+    setPlayComment("作品を登録なさると、ここで引けるようになりますよ。");
     return;
   }
   const artwork = drawFrom(mine);
   box.innerHTML = `
     ${artwork.imageUrl ? `<img class="remake-img" src="${esc(proxiedImageUrl(artwork.imageUrl))}" alt="">` : ""}
     <p class="roulette-result">『${esc(artwork.title)}』を、今描き直したらどうなるでしょう？</p>`;
-  playComment.textContent = "昔の作品も、大切な記録です。今のあなたなら、どう描かれますか？";
+  setPlayComment("昔の作品も、大切な記録です。今のあなたなら、どう描かれますか？");
 });
 
 async function init() {

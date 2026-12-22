@@ -1,7 +1,7 @@
 // ART MEMORY Activity用 Edge Function（登録・遊び対応）
 // Discord OAuth認可コード交換 → 許可リスト照合 → 作品一覧・詳細＋署名付き画像URL、
 // お気に入り表示・切り替え、作品登録（既存マスタ選択＋似た名前の確認で表記ゆれ防止）、
-// 様々な遊び（今日の一枚の回答保存・お題ルーレットのお題追加・線画交換・
+// 様々な遊び（今日の一枚の回答保存・お題ルーレットのお題追加・線画交換とその取り外し・
 // 絵しりとり・もしも○○だったらの条件。保存先は daily_quiz_answers /
 // prompt_words / line_art_entries / shiritori_entries / whatif_conditions
 // テーブル。未作成の場合は該当画面だけエラーになる）
@@ -784,6 +784,34 @@ async function deleteWhatIfCondition(body: any) {
   return json({ conditions: await buildWhatIf() });
 }
 
+async function removeLineArt(body: any) {
+  // 3人グループ前提で、許可リストのメンバーなら誰でも外せる（投稿者本人でなくても可。
+  // お題削除と同じ仕様）。消すのは line_art_entries の該当線画（kind='line'）と、
+  // それに紐づく塗った作品の entry（kind='colored'）だけ。
+  // 作品（artworks）自体・画像・タグには触れないので、閲覧には残る。
+  const artworkId = String(body.artworkId || "");
+  if (!UUID_RE.test(artworkId)) {
+    return json({ error: "外す線画が指定されていません。画面を開き直してください" }, 400);
+  }
+  const lines = await rest(
+    `line_art_entries?select=artwork_id&artwork_id=eq.${encodeURIComponent(artworkId)}&kind=eq.line`);
+  if (!lines.length) {
+    return json({ error: "その線画は、すでに線画交換から外れています。画面を開き直してください" }, 404);
+  }
+  const colored = await rest(
+    `line_art_entries?select=artwork_id&kind=eq.colored&parent_artwork_id=eq.${encodeURIComponent(artworkId)}`);
+  // 塗った作品の entry を先に外し、最後に線画の entry を外す
+  await restWrite(
+    `line_art_entries?kind=eq.colored&parent_artwork_id=eq.${encodeURIComponent(artworkId)}`, "DELETE");
+  await restWrite(
+    `line_art_entries?artwork_id=eq.${encodeURIComponent(artworkId)}&kind=eq.line`, "DELETE");
+  return json({
+    removedArtworkId: artworkId,
+    removedColoredCount: Array.isArray(colored) ? colored.length : 0,
+    lineArts: await buildLineArts(),
+  });
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
   if (!CLIENT_ID || !CLIENT_SECRET || ALLOWED.size === 0) return json({ error: "サーバー設定が未完了です（シークレットを確認してください）" }, 500);
@@ -842,6 +870,9 @@ Deno.serve(async (req) => {
     }
     if (body.action === "deleteWhatIfCondition") {
       return await deleteWhatIfCondition(body);
+    }
+    if (body.action === "removeLineArt") {
+      return await removeLineArt(body);
     }
     if (body.action === "registerArtwork") {
       return await registerArtwork(body, user);

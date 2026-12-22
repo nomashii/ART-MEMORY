@@ -193,6 +193,9 @@ img{max-width:100%}
 .lineart-note,.lineart-empty,.lineart-loading,.lineart-list-count{color:var(--muted);line-height:1.7}
 .lineart-notice{background:#fff3d6;border:1px solid var(--gold);border-radius:8px;padding:10px 12px;line-height:1.7}
 .lineart-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.lineart-remove-section{border-top:1px dashed #cbb583;margin-top:22px;padding-top:6px}
+.lineart-remove-note{font-size:13px}
+.play-panel button.lineart-remove-confirm{background:var(--accent);color:#fff;border-color:var(--accent)}
 .quiz-palette{min-height:84px}
 .quiz-choices{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
 .crop-view{width:min(100%,520px);aspect-ratio:1;margin:12px auto;border:6px solid #fffaf0;outline:1px solid #d8c69c;background-repeat:no-repeat;background-color:#fffaf0}

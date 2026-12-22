@@ -1,8 +1,12 @@
 // ART MEMORY Activity 和風デザイン: 縁側ホーム＋登録・閲覧・詳細（検索・絞り込み・お気に入り維持）
-// 登録は既存マスタ選択を基本にし、新規作成は明示操作＋似た名前の確認を挟む（表記ゆれ防止）。遊びは今日の一枚＋お題ルーレット枠。
+// 登録は既存マスタ選択を基本にし、新規作成は明示操作＋似た名前の確認を挟む（表記ゆれ防止）。
+// 遊びは今日の一枚・お題ルーレット・線画交換・ジグソーパズル・神経衰弱。
 // 背景音楽は非公開Storageの署名付きURLをループ再生（音源は公開リポジトリに置かない）。
 // - Discord内: Embedded App SDKで認可コード取得 → Edge Functionで許可リスト照合＋データ取得
 // - Discord外 / ?mock=1 / Client ID未設定: モックデータで見た目確認（お気に入りは画面内だけで切り替え）
+import { initLineArt } from "./play-lineart.js";
+import { initPuzzle } from "./play-puzzle.js";
+import { initMemory } from "./play-memory.js";
 const config = window.ART_MEMORY_CONFIG || {};
 const statusEl = document.getElementById("status");
 const controlsEl = document.getElementById("controls");
@@ -12,7 +16,7 @@ const detailBody = document.getElementById("detail-body");
 const searchEl = document.getElementById("search");
 const resultCountEl = document.getElementById("result-count");
 const favoritesBtn = document.getElementById("filter-favorites");
-const views = { home: document.getElementById("view-home"), register: document.getElementById("view-register"), browse: document.getElementById("view-browse"), play: document.getElementById("view-play"), "play-daily": document.getElementById("view-play-daily"), "play-roulette": document.getElementById("view-play-roulette"), detail: detailEl };
+const views = { home: document.getElementById("view-home"), register: document.getElementById("view-register"), browse: document.getElementById("view-browse"), play: document.getElementById("view-play"), "play-daily": document.getElementById("view-play-daily"), "play-roulette": document.getElementById("view-play-roulette"), "play-lineart": document.getElementById("view-play-lineart"), "play-puzzle": document.getElementById("view-play-puzzle"), "play-memory": document.getElementById("view-play-memory"), detail: detailEl };
 const HOME_COMMENTS = [
   "いらっしゃいませ。今日はどの作品に会いに来られましたか？",
   "作品だけでなく、その作品を作った人のことも、きちんと覚えておりますよ。",
@@ -24,6 +28,9 @@ function showView(name) {
   if (name === "home") document.getElementById("home-comment").textContent = HOME_COMMENTS[Math.floor(Math.random() * HOME_COMMENTS.length)];
   if (name === "browse") renderGallery();
   if (name === "play-daily" || name === "play-roulette") loadPlay();
+  if (name === "play-lineart") initLineArtView();
+  if (name === "play-puzzle") initPuzzleView();
+  if (name === "play-memory") initMemoryView();
 }
 document.querySelectorAll("[data-go]").forEach((el) => el.addEventListener("click", () => showView(el.dataset.go)));
 // 登録フォーム: 進捗に合わせて志乃の吹き出しを変える
@@ -54,10 +61,20 @@ const MASTER_UI = {
   tags: { label: "タグ", list: "reg-tag-list", pending: "reg-tag-pending", input: "reg-tag-new", warning: "reg-tag-warning" },
 };
 
+// モックでもパズル・神経衰弱・線画交換を確認できるよう、仮画像（SVG）を付ける
+function mockImage(label, c1, c2) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><rect width="600" height="600" fill="url(#g)"/><circle cx="430" cy="150" r="80" fill="rgba(255,250,240,.75)"/><path d="M0 470 Q180 360 330 450 T600 420 V600 H0 Z" fill="rgba(59,47,42,.35)"/><text x="300" y="320" font-size="44" text-anchor="middle" fill="#fffaf0" font-family="serif">${label}</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
 const MOCK = [
-  { id: "mock-1", seq: 1, title: "モック作品1", author: "作者A", registeredBy: "作者A", description: "見た目確認用のモックです。", imageUrl: null, tags: ["オリジナル"], characters: [], relatedWorks: [], comments: [], isFavorite: true },
-  { id: "mock-2", seq: 2, title: "モック作品2", author: "作者B", registeredBy: "作者B", description: "", imageUrl: null, tags: ["ファンアート"], characters: ["キャラクターX"], relatedWorks: ["元ネタY"], comments: [{ userName: "作者A", body: "いいね！" }], isFavorite: false },
-  { id: "mock-3", seq: 3, title: "夕焼けの練習", author: "作者A", registeredBy: "作者A", description: "", imageUrl: null, tags: ["オリジナル", "水彩"], characters: [], relatedWorks: [], comments: [], isFavorite: false },
+  { id: "mock-1", seq: 1, title: "モック作品1", author: "作者A", registeredBy: "作者A", description: "見た目確認用のモックです。", imageUrl: mockImage("作品1", "#9b3d34", "#e8b4a0"), tags: ["オリジナル"], characters: [], relatedWorks: [], comments: [], isFavorite: true },
+  { id: "mock-2", seq: 2, title: "モック作品2", author: "作者B", registeredBy: "作者B", description: "", imageUrl: mockImage("作品2", "#3d5a80", "#a8c5e0"), tags: ["ファンアート"], characters: ["キャラクターX"], relatedWorks: ["元ネタY"], comments: [{ userName: "作者A", body: "いいね！" }], isFavorite: false },
+  { id: "mock-3", seq: 3, title: "夕焼けの練習", author: "作者A", registeredBy: "作者A", description: "", imageUrl: mockImage("夕焼け", "#b98a3e", "#f2d492"), tags: ["オリジナル", "水彩"], characters: [], relatedWorks: [], comments: [], isFavorite: false },
+  { id: "mock-4", seq: 4, title: "紫陽花と縁側", author: "作者B", registeredBy: "作者B", description: "", imageUrl: mockImage("紫陽花", "#7a6aa8", "#c9bfe0"), tags: ["オリジナル"], characters: [], relatedWorks: [], comments: [], isFavorite: false },
+  { id: "mock-5", seq: 5, title: "海辺の灯台", author: "作者A", registeredBy: "作者A", description: "", imageUrl: mockImage("灯台", "#2a7f7f", "#a8ddd3"), tags: ["オリジナル"], characters: [], relatedWorks: [], comments: [], isFavorite: false },
+  { id: "mock-6", seq: 6, title: "春風みたいな", author: "作者B", registeredBy: "作者B", description: "", imageUrl: mockImage("春風", "#7fae6a", "#d8ecc8"), tags: ["オリジナル"], characters: [], relatedWorks: [], comments: [], isFavorite: false },
+  { id: "mock-7", seq: 7, title: "月明かりのお茶会", author: "作者A", registeredBy: "作者A", description: "", imageUrl: mockImage("お茶会", "#4a4468", "#9a92c0"), tags: ["オリジナル"], characters: [], relatedWorks: [], comments: [], isFavorite: false },
+  { id: "mock-8", seq: 8, title: "小さな喫茶店", author: "作者B", registeredBy: "作者B", description: "", imageUrl: mockImage("喫茶店", "#8a5a3b", "#e0c0a0"), tags: ["オリジナル"], characters: [], relatedWorks: [], comments: [], isFavorite: false },
 ];
 
 const MOCK_MASTERS = {
@@ -887,6 +904,89 @@ document.getElementById("remake-draw").addEventListener("click", () => {
     <p class="roulette-result">『${esc(artwork.title)}』を、今描き直したらどうなるでしょう？</p>`;
   setPlayComment("昔の作品も、大切な記録です。今のあなたなら、どう描かれますか？");
 });
+
+
+// ===== 遊び追加: 線画交換・ジグソーパズル・神経衰弱 =====
+// パズルと神経衰弱は画面側だけで動く（保存なし）。線画交換はEdge Function経由で保存する。
+function proxiedArtworks() {
+  return artworks.map((a) => ({ ...a, imageUrl: proxiedImageUrl(a.imageUrl) }));
+}
+function proxyLineArts(lineArts) {
+  return (lineArts || []).map((line) => ({
+    ...line,
+    imageUrl: proxiedImageUrl(line.imageUrl),
+    colored: (line.colored || []).map((c) => ({ ...c, imageUrl: proxiedImageUrl(c.imageUrl) })),
+  }));
+}
+// モック表示用の線画データ（実データには保存しない）
+let mockLineArts = null;
+function ensureMockLineArts() {
+  if (mockLineArts) return mockLineArts;
+  mockLineArts = [{
+    id: "mock-line-1", title: "縁側の猫（線画）", author: "作者A",
+    description: "モック表示の線画です。ダウンロードして塗ってみてください。",
+    imageUrl: mockImage("線画", "#f7f0dd", "#efe3c8"),
+    registeredBy: "作者A", createdAt: null,
+    colored: [{
+      id: "mock-colored-1", title: "縁側の猫（塗り）", author: "作者B",
+      description: "", imageUrl: mockImage("塗り", "#b98a3e", "#f2d492"),
+      registeredBy: "作者B", createdAt: null,
+    }],
+  }];
+  return mockLineArts;
+}
+async function lineArtApi(action, payload = {}) {
+  if (!accessToken) {
+    // モック表示: 画面内だけで完結させる
+    const lines = ensureMockLineArts();
+    if (action === "getLineArt") return { lineArts: JSON.parse(JSON.stringify(lines)) };
+    if (action === "postLineArt") {
+      const item = {
+        id: `mock-lineart-${Date.now()}`, title: payload.title, author: payload.author,
+        description: payload.description || "", imageUrl: payload.imageDataUrl,
+        registeredBy: "モック表示", createdAt: null,
+      };
+      if (payload.kind === "colored") {
+        const parent = lines.find((l) => l.id === payload.parentArtworkId);
+        if (!parent) throw new Error("その線画が見つかりません。画面を開き直してください。");
+        parent.colored.push(item);
+      } else {
+        lines.unshift({ ...item, colored: [] });
+      }
+      if (!masters.authors.includes(payload.author)) masters.authors.push(payload.author);
+      return { artwork: item, lineArts: JSON.parse(JSON.stringify(lines)) };
+    }
+    throw new Error("不明な操作です");
+  }
+  const data = await playApi({ action, ...payload });
+  if (!Array.isArray(data.lineArts)) {
+    throw new Error("線画交換の結果を受け取れませんでした。サーバー側（SupabaseのEdge Function「activity-api」）が線画交換対応版に更新されていない可能性があります。SQLの実行と貼り直し・再デプロイを確認してください。");
+  }
+  return { ...data, lineArts: proxyLineArts(data.lineArts) };
+}
+function initLineArtView() {
+  initLineArt({
+    root: document.getElementById("lineart-body"),
+    authors: () => [...masters.authors],
+    api: lineArtApi,
+    speech: setPlayComment,
+    isMock: !accessToken,
+  });
+}
+function initPuzzleView() {
+  initPuzzle({
+    root: document.getElementById("puzzle-body"),
+    artworks: proxiedArtworks,
+    speech: setPlayComment,
+  });
+}
+function initMemoryView() {
+  initMemory({
+    root: document.getElementById("memory-body"),
+    artworks: proxiedArtworks,
+    speech: setPlayComment,
+  });
+}
 
 async function init() {
   const mock = new URLSearchParams(location.search).has("mock") || !config.discordClientId;

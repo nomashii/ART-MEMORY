@@ -158,6 +158,9 @@
         <nav class="scroll-menu play-menu" aria-label="遊びの入口">
           <button class="scroll" type="button" data-go="play-daily"><span>今日の一枚</span></button>
           <button class="scroll" type="button" data-go="play-roulette"><span>お題ルーレット</span></button>
+          <button class="scroll" type="button" data-go="play-lineart"><span>線画交換</span></button>
+          <button class="scroll" type="button" data-go="play-puzzle"><span>ジグソーパズル</span></button>
+          <button class="scroll" type="button" data-go="play-memory"><span>神経衰弱</span></button>
         </nav>
       </div>
     </div>
@@ -236,6 +239,58 @@
             </div>
             <p class="play-error reg-error" role="alert" hidden></p>
           </section>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 遊び: 線画交換 -->
+  <section id="view-play-lineart" class="view" hidden>
+    <div class="stage">
+      <div class="shino-area">
+        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <p class="speech play-speech" id="lineart-comment">線画をお預かりします。塗ってみたいものはございますか？</p>
+      </div>
+      <div class="content-area">
+        <button class="back" type="button" data-go="play">← 遊びの入口へ戻る</button>
+        <div class="scroll-panel play-panel">
+          <h2>線画交換</h2>
+          <p class="note">線画を投稿すると、みんながダウンロードして色を塗れます。塗った作品は、その線画の詳細に並びます。</p>
+          <div id="lineart-body"><p>読み込んでいます…</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 遊び: ジグソーパズル -->
+  <section id="view-play-puzzle" class="view" hidden>
+    <div class="stage">
+      <div class="shino-area">
+        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <p class="speech play-speech" id="puzzle-comment">好きな作品を選んで、ゆっくり組み立てましょう。</p>
+      </div>
+      <div class="content-area">
+        <button class="back" type="button" data-go="play">← 遊びの入口へ戻る</button>
+        <div class="scroll-panel play-panel">
+          <h2>ジグソーパズル</h2>
+          <div id="puzzle-body"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 遊び: 神経衰弱 -->
+  <section id="view-play-memory" class="view" hidden>
+    <div class="stage">
+      <div class="shino-area">
+        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <p class="speech play-speech" id="memory-comment">作品の場所を、覚えていらっしゃいますか？</p>
+      </div>
+      <div class="content-area">
+        <button class="back" type="button" data-go="play">← 遊びの入口へ戻る</button>
+        <div class="scroll-panel play-panel">
+          <h2>神経衰弱</h2>
+          <div id="memory-body"></div>
         </div>
       </div>
     </div>

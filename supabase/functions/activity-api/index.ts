@@ -1,5 +1,6 @@
-// ART MEMORY Activity用 Edge Function（第2段階）
-// Discord OAuth認可コード交換 → 許可リスト照合 → 作品一覧・詳細＋署名付き画像URL、お気に入り表示・切り替え
+// ART MEMORY Activity用 Edge Function（登録対応）
+// Discord OAuth認可コード交換 → 許可リスト照合 → 作品一覧・詳細＋署名付き画像URL、
+// お気に入り表示・切り替え、作品登録（既存マスタ選択＋似た名前の確認で表記ゆれ防止）
 // 秘密情報はすべてシークレット（環境変数）から読む。コードに書かない。
 // 必要なシークレット:
 //   DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET
@@ -39,8 +40,8 @@ async function restWrite(path: string, method: string, body?: unknown) {
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`Supabase ${res.status}`);
   const text = await res.text();
+  if (!res.ok) throw new Error(`Supabase ${res.status}: ${text.slice(0, 300)}`);
   return text ? JSON.parse(text) : null;
 }
 
@@ -54,6 +55,281 @@ async function signedImageUrl(imagePath: string | null) {
   if (!res.ok) return null;
   const data = await res.json();
   return data.signedURL ? `${SUPABASE_URL}/storage/v1${data.signedURL}` : null;
+}
+
+
+const IMAGE_TYPES: Record<string, string> = {
+  "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp",
+};
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function cleanName(value: unknown) {
+  return String(value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ");
+}
+function normalizeName(value: unknown) {
+  return cleanName(value).toLowerCase();
+}
+function normalizeKana(value: unknown) {
+  return normalizeName(value).replace(/[ァ-ヶ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+}
+function namesOf(item: any) {
+  return [item.name, ...(Array.isArray(item.aliases) ? item.aliases : [])].filter(Boolean);
+}
+function exactMaster(name: string, items: any[]) {
+  const target = normalizeName(name);
+  return items.find((item) => namesOf(item).some((n: string) => normalizeName(n) === target)) || null;
+}
+function similarMasters(name: string, items: any[]) {
+  const target = normalizeKana(name);
+  if (!target) return [];
+  const exact = exactMaster(name, items);
+  return items.filter((item) => item !== exact && namesOf(item).some((n: string) => {
+    const candidate = normalizeKana(n);
+    return candidate === target || candidate.includes(target) || target.includes(candidate);
+  })).slice(0, 5);
+}
+
+async function buildMasters() {
+  const [artworks, related, characters, tags, characterRelated] = await Promise.all([
+    rest("artworks?select=author"),
+    rest("related_works?select=id,name,aliases&order=name.asc"),
+    rest("characters?select=id,name,aliases&order=name.asc"),
+    rest("tags?select=id,name&order=name.asc"),
+    rest("character_related_works?select=*"),
+  ]);
+  const relatedName = (id: string) => related.find((r: any) => r.id === id)?.name;
+  return {
+    authors: [...new Set(artworks.map((a: any) => a.author).filter(Boolean))]
+      .sort((a: string, b: string) => a.localeCompare(b, "ja")),
+    relatedWorks: related,
+    characters: characters.map((c: any) => {
+      const relatedWorkIds = characterRelated
+        .filter((r: any) => r.character_id === c.id).map((r: any) => r.related_work_id);
+      return { ...c, relatedWorkIds, relatedWorkNames: relatedWorkIds.map(relatedName).filter(Boolean) };
+    }),
+    tags: tags.map((t: any) => ({ ...t, aliases: [] })),
+  };
+}
+
+function decodeBase64(value: string) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+function looksLikeImage(bytes: Uint8Array, type: string) {
+  if (type === "image/png") return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  if (type === "image/jpeg") return bytes[0] === 0xff && bytes[1] === 0xd8;
+  if (type === "image/gif") return String.fromCharCode(...bytes.slice(0, 4)) === "GIF8";
+  if (type === "image/webp") {
+    return String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" &&
+      String.fromCharCode(...bytes.slice(8, 12)) === "WEBP";
+  }
+  return false;
+}
+async function uploadImage(path: string, bytes: Uint8Array, type: string) {
+  const res = await fetch(`${SUPABASE_URL}/storage/v1/object/artwork-images/${path}`, {
+    method: "POST",
+    headers: {
+      apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`,
+      "Content-Type": type, "x-upsert": "false",
+    },
+    body: bytes,
+  });
+  if (!res.ok) throw new Error(`画像の保存に失敗しました（HTTP ${res.status}）`);
+}
+async function deleteImage(path: string) {
+  await fetch(`${SUPABASE_URL}/storage/v1/object/artwork-images/${path}`, {
+    method: "DELETE",
+    headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` },
+  }).catch(() => {});
+}
+
+type MasterKind = "relatedWorks" | "characters" | "tags";
+const MASTER_TABLES: Record<MasterKind, string> = {
+  relatedWorks: "related_works", characters: "characters", tags: "tags",
+};
+const MASTER_LABELS: Record<MasterKind, string> = {
+  relatedWorks: "元ネタ", characters: "キャラクター", tags: "タグ",
+};
+
+async function registerArtwork(body: any, user: any) {
+  const input = body.artwork || {};
+  const kind = cleanName(input.kind);
+  const title = cleanName(input.title);
+  const description = String(input.description ?? "").trim();
+  if (!["オリジナル", "ファンアート"].includes(kind)) return json({ error: "種別を選んでください" }, 400);
+  if (!title || title.length > 200) return json({ error: "タイトルを200文字以内で入力してください" }, 400);
+  if (description.length > 2000) return json({ error: "紹介文は2000文字以内で入力してください" }, 400);
+
+  const image = body.image || {};
+  const imageType = String(image.type || "");
+  const ext = IMAGE_TYPES[imageType];
+  if (!ext || typeof image.dataBase64 !== "string" || !image.dataBase64) {
+    return json({ error: "画像はPNG・JPEG・GIF・WebPを選んでください" }, 400);
+  }
+  if (image.dataBase64.length > Math.ceil(MAX_IMAGE_BYTES * 4 / 3) + 4) {
+    return json({ error: "画像は10MB以下にしてください" }, 400);
+  }
+  let imageBytes: Uint8Array;
+  try { imageBytes = decodeBase64(image.dataBase64); }
+  catch { return json({ error: "画像を読み込めませんでした" }, 400); }
+  if (!imageBytes.length || imageBytes.length > MAX_IMAGE_BYTES || !looksLikeImage(imageBytes, imageType)) {
+    return json({ error: "画像ファイルを確認できませんでした" }, 400);
+  }
+
+  const masters = await buildMasters();
+
+  // 作者: 既存選択が基本。新規名が既存と正規化一致すれば既存表記を使い、
+  // 似ている場合はフロントで確認済み（confirmSimilar）でなければ止める。
+  let author = "";
+  const authorInput = input.author || {};
+  if (authorInput.existingName) {
+    author = masters.authors.find((name: string) => name === cleanName(authorInput.existingName)) || "";
+    if (!author) return json({ error: "選んだ作者が見つかりません。画面を開き直してください" }, 400);
+  } else {
+    const newName = cleanName(authorInput.newName);
+    if (!newName || newName.length > 100) return json({ error: "作者を選んでください" }, 400);
+    const authorItems = masters.authors.map((name: string) => ({ name, aliases: [] }));
+    const exact = exactMaster(newName, authorItems);
+    if (exact) author = exact.name;
+    else {
+      const similars = similarMasters(newName, authorItems);
+      if (similars.length && !authorInput.confirmSimilar) {
+        return json({
+          error: `「${newName}」に似た作者がいます。表記ゆれではないか確認してください`,
+          candidates: similars.map((item: any) => ({ type: "作者", name: item.name })),
+        }, 409);
+      }
+      author = newName;
+    }
+  }
+
+  // マスタ解決: 選択IDの実在確認、新規名の完全一致は既存へ寄せ、
+  // 似た名前は確認済みでなければ409で止める（自動統合しない）。
+  const selected: Record<MasterKind, string[]> = {
+    relatedWorks: Array.isArray(input.relatedWorkIds) ? input.relatedWorkIds : [],
+    characters: Array.isArray(input.characterIds) ? input.characterIds : [],
+    tags: Array.isArray(input.tagIds) ? input.tagIds : [],
+  };
+  const newInputs: Record<MasterKind, any[]> = {
+    relatedWorks: Array.isArray(input.newRelatedWorks) ? input.newRelatedWorks : [],
+    characters: Array.isArray(input.newCharacters) ? input.newCharacters : [],
+    tags: Array.isArray(input.newTags) ? input.newTags : [],
+  };
+  const resolved: Record<MasterKind, string[]> = { relatedWorks: [], characters: [], tags: [] };
+  const toCreate: Record<MasterKind, { id: string; name: string }[]> = {
+    relatedWorks: [], characters: [], tags: [],
+  };
+  for (const masterKind of Object.keys(MASTER_TABLES) as MasterKind[]) {
+    const items = masters[masterKind];
+    for (const id of selected[masterKind]) {
+      if (typeof id !== "string" || !UUID_RE.test(id) || !items.some((item: any) => item.id === id)) {
+        return json({ error: `選んだ${MASTER_LABELS[masterKind]}が見つかりません。画面を開き直してください` }, 400);
+      }
+      if (!resolved[masterKind].includes(id)) resolved[masterKind].push(id);
+    }
+    if (newInputs[masterKind].length > 20) {
+      return json({ error: `新しい${MASTER_LABELS[masterKind]}が多すぎます` }, 400);
+    }
+    for (const entry of newInputs[masterKind]) {
+      const name = cleanName(entry?.name);
+      if (!name || name.length > 100) {
+        return json({ error: `${MASTER_LABELS[masterKind]}名を100文字以内で入力してください` }, 400);
+      }
+      const exact = exactMaster(name, items);
+      if (exact) {
+        if (!resolved[masterKind].includes(exact.id)) resolved[masterKind].push(exact.id);
+        continue;
+      }
+      const alreadyPlanned = toCreate[masterKind].find(
+        (item) => normalizeName(item.name) === normalizeName(name));
+      if (alreadyPlanned) {
+        if (!resolved[masterKind].includes(alreadyPlanned.id)) resolved[masterKind].push(alreadyPlanned.id);
+        continue;
+      }
+      const similars = similarMasters(name, items);
+      if (similars.length && !entry.confirmSimilar) {
+        return json({
+          error: `「${name}」に似た${MASTER_LABELS[masterKind]}がいます。表記ゆれではないか確認してください`,
+          candidates: similars.map((item: any) => ({ type: MASTER_LABELS[masterKind], name: item.name })),
+        }, 409);
+      }
+      const created = { id: crypto.randomUUID(), name };
+      toCreate[masterKind].push(created);
+      resolved[masterKind].push(created.id);
+    }
+  }
+
+  // 種別タグ（オリジナル／ファンアート）をBot登録と同じく自動付与する。
+  // 無ければ作る。似たタグがあっても種別名そのものを使う（Bot側と同じ）。
+  const kindTag = exactMaster(kind, masters.tags);
+  if (kindTag) {
+    if (!resolved.tags.includes(kindTag.id)) resolved.tags.push(kindTag.id);
+  } else {
+    const created = { id: crypto.randomUUID(), name: kind };
+    toCreate.tags.push(created);
+    resolved.tags.push(created.id);
+  }
+
+  const artworkId = crypto.randomUUID();
+  const imagePath = `artworks/${artworkId}.${ext}`;
+  const createdMasterIds: { table: string; id: string }[] = [];
+  let artworkInserted = false;
+  let imageUploaded = false;
+  try {
+    for (const masterKind of Object.keys(MASTER_TABLES) as MasterKind[]) {
+      if (!toCreate[masterKind].length) continue;
+      const rows = toCreate[masterKind].map((item) =>
+        masterKind === "tags" ? item : { ...item, aliases: [] });
+      await restWrite(MASTER_TABLES[masterKind], "POST", rows);
+      for (const item of toCreate[masterKind]) {
+        createdMasterIds.push({ table: MASTER_TABLES[masterKind], id: item.id });
+      }
+    }
+    // 新しいキャラクターは、選んでいる元ネタに関連付ける
+    if (toCreate.characters.length && resolved.relatedWorks.length) {
+      await restWrite("character_related_works", "POST",
+        toCreate.characters.flatMap((character) =>
+          resolved.relatedWorks.map((relatedWorkId) => ({
+            character_id: character.id, related_work_id: relatedWorkId,
+          }))));
+    }
+    await uploadImage(imagePath, imageBytes, imageType);
+    imageUploaded = true;
+    await restWrite("artworks", "POST", {
+      id: artworkId,
+      title,
+      author,
+      registered_by: user.global_name || user.username || null,
+      registered_by_id: String(user.id),
+      description: description || null,
+      image_path: imagePath,
+    });
+    artworkInserted = true;
+    const link = async (table: string, field: string, ids: string[]) => {
+      if (ids.length) {
+        await restWrite(table, "POST", ids.map((id) => ({ artwork_id: artworkId, [field]: id })));
+      }
+    };
+    await link("artwork_related_works", "related_work_id", resolved.relatedWorks);
+    await link("artwork_characters", "character_id", resolved.characters);
+    await link("artwork_tags", "tag_id", resolved.tags);
+  } catch (e) {
+    // 途中失敗時は、作りかけの作品・画像・マスタを片付ける
+    if (artworkInserted) {
+      await restWrite(`artworks?id=eq.${artworkId}`, "DELETE").catch(() => {});
+    }
+    if (imageUploaded) await deleteImage(imagePath);
+    for (const created of createdMasterIds.reverse()) {
+      await restWrite(`${created.table}?id=eq.${created.id}`, "DELETE").catch(() => {});
+    }
+    throw e;
+  }
+
+  const [artwork] = await buildArtworks(String(user.id), artworkId);
+  return json({ artwork, masters: await buildMasters() });
 }
 
 async function buildArtworks(userId: string, onlyId?: string) {
@@ -101,6 +377,9 @@ Deno.serve(async (req) => {
   if (!ALLOWED.has(String(user.id))) return json({ error: "このギャラリーはメンバーだけが見られます" }, 403);
 
   try {
+    if (body.action === "registerArtwork") {
+      return await registerArtwork(body, user);
+    }
     if (body.action === "toggleFavorite") {
       const artworkId = String(body.artworkId || "");
       if (!artworkId) return json({ error: "作品が指定されていません" }, 400);
@@ -122,8 +401,8 @@ Deno.serve(async (req) => {
       const [artwork] = await buildArtworks(String(user.id), String(body.artworkId));
       return artwork ? json({ artwork }) : json({ error: "作品が見つかりません" }, 404);
     }
-    return json({ accessToken, user: { id: user.id, username: user.username }, artworks: await buildArtworks(String(user.id)) });
+    return json({ accessToken, user: { id: user.id, username: user.username }, artworks: await buildArtworks(String(user.id)), masters: await buildMasters() });
   } catch (e) {
-    return json({ error: `データ取得に失敗しました: ${(e as Error).message}` }, 502);
+    return json({ error: `処理に失敗しました: ${(e as Error).message}` }, 502);
   }
 });

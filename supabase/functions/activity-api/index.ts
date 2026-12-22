@@ -154,6 +154,43 @@ const MASTER_LABELS: Record<MasterKind, string> = {
   relatedWorks: "元ネタ", characters: "キャラクター", tags: "タグ",
 };
 
+async function findArtworkRow(artworkId: string) {
+  const rows = await rest(`artworks?select=*&id=eq.${encodeURIComponent(artworkId)}`);
+  return Array.isArray(rows) ? rows[0] || null : null;
+}
+
+// 保存済みの作品を返す。読み戻し（buildArtworks）やマスタ取得が失敗しても、
+// 保存自体は済んでいるのでエラーにはせず、id付きの作品を必ず返す。
+// ここでエラーを返すと、画面側は未保存だと思って再送し、重複登録につながる。
+async function registeredArtworkResponse(
+  user: any, artworkId: string, fallback: any, alreadyRegistered = false,
+) {
+  let artwork: any = null;
+  try {
+    [artwork] = await buildArtworks(String(user.id), artworkId);
+  } catch { /* フォールバックで返す */ }
+  if (!artwork?.id) {
+    let row: any = null;
+    try { row = await findArtworkRow(artworkId); } catch { /* フォールバックで返す */ }
+    artwork = {
+      tags: [], characters: [], relatedWorks: [], comments: [], isFavorite: false,
+      ...fallback,
+      id: artworkId,
+      seq: row?.seq ?? fallback.seq ?? "",
+      title: row?.title ?? fallback.title ?? "",
+      author: row?.author ?? fallback.author ?? "",
+      registeredBy: row?.registered_by ?? fallback.registeredBy ?? null,
+      description: row?.description ?? fallback.description ?? null,
+      imageUrl: row?.image_path
+        ? await signedImageUrl(row.image_path).catch(() => null)
+        : fallback.imageUrl ?? null,
+    };
+  }
+  let masters: any = null;
+  try { masters = await buildMasters(); } catch { /* 画面側は今のマスタを使い続ける */ }
+  return json({ artwork, masters, alreadyRegistered });
+}
+
 async function registerArtwork(body: any, user: any) {
   const input = body.artwork || {};
   const kind = cleanName(input.kind);
@@ -177,6 +214,25 @@ async function registerArtwork(body: any, user: any) {
   catch { return json({ error: "画像を読み込めませんでした" }, 400); }
   if (!imageBytes.length || imageBytes.length > MAX_IMAGE_BYTES || !looksLikeImage(imageBytes, imageType)) {
     return json({ error: "画像ファイルを確認できませんでした" }, 400);
+  }
+
+  // 画面側が同じ内容の再送で使い回す作品ID。既に保存済みなら、
+  // マスタや画像を作り直さず、その作品をそのまま返す（重複登録防止）。
+  const clientArtworkId = input.clientArtworkId ? String(input.clientArtworkId) : "";
+  if (clientArtworkId && !UUID_RE.test(clientArtworkId)) {
+    return json({ error: "登録情報が不正です。画面を開き直してください" }, 400);
+  }
+  if (clientArtworkId) {
+    const existing = await findArtworkRow(clientArtworkId);
+    if (existing) {
+      if (String(existing.registered_by_id || "") !== String(user.id)) {
+        return json({ error: "登録情報が競合しました。画面を開き直してください" }, 409);
+      }
+      return await registeredArtworkResponse(user, clientArtworkId, {
+        title: existing.title, author: existing.author,
+        registeredBy: existing.registered_by, description: existing.description,
+      }, true);
+    }
   }
 
   const masters = await buildMasters();
@@ -273,7 +329,7 @@ async function registerArtwork(body: any, user: any) {
     resolved.tags.push(created.id);
   }
 
-  const artworkId = crypto.randomUUID();
+  const artworkId = clientArtworkId || crypto.randomUUID();
   const imagePath = `artworks/${artworkId}.${ext}`;
   const createdMasterIds: { table: string; id: string }[] = [];
   let artworkInserted = false;
@@ -317,6 +373,17 @@ async function registerArtwork(body: any, user: any) {
     await link("artwork_characters", "character_id", resolved.characters);
     await link("artwork_tags", "tag_id", resolved.tags);
   } catch (e) {
+    // 同じ作品IDで先に保存が終わっていた場合（再送の競合など）は、
+    // 保存済みの作品・画像を消さずに、その作品を成功として返す。
+    if (!artworkInserted && clientArtworkId) {
+      const existing = await findArtworkRow(artworkId).catch(() => null);
+      if (existing && String(existing.registered_by_id || "") === String(user.id)) {
+        return await registeredArtworkResponse(user, artworkId, {
+          title: existing.title, author: existing.author,
+          registeredBy: existing.registered_by, description: existing.description,
+        }, true);
+      }
+    }
     // 途中失敗時は、作りかけの作品・画像・マスタを片付ける
     if (artworkInserted) {
       await restWrite(`artworks?id=eq.${artworkId}`, "DELETE").catch(() => {});
@@ -328,8 +395,18 @@ async function registerArtwork(body: any, user: any) {
     throw e;
   }
 
-  const [artwork] = await buildArtworks(String(user.id), artworkId);
-  return json({ artwork, masters: await buildMasters() });
+  const resolvedNames = (masterKind: MasterKind) => resolved[masterKind]
+    .map((id) => [...masters[masterKind], ...toCreate[masterKind]]
+      .find((item: any) => item.id === id)?.name)
+    .filter(Boolean);
+  return await registeredArtworkResponse(user, artworkId, {
+    title, author,
+    registeredBy: user.global_name || user.username || null,
+    description: description || null,
+    tags: resolvedNames("tags"),
+    characters: resolvedNames("characters"),
+    relatedWorks: resolvedNames("relatedWorks"),
+  });
 }
 
 async function buildArtworks(userId: string, onlyId?: string) {

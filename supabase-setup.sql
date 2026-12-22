@@ -268,3 +268,18 @@ grant all on table
     public.shiritori_entries,
     public.whatif_conditions
 to service_role;
+
+-- ============================================================
+-- 志乃の一言（Activity詳細）用カラム
+-- 登録時に1回だけ生成して保存する。既存作品は null のまま（後付け生成可）。
+-- このファイル全体を再実行しても既存データは消えません（冪等）。
+-- RLSは有効のままポリシーは作らず、service role への権限だけを明示します。
+-- ============================================================
+alter table public.artworks
+    add column if not exists shino_comment text;
+alter table public.artworks
+    add column if not exists shino_comment_created_at timestamptz;
+
+alter table public.artworks enable row level security;
+
+grant all on table public.artworks to service_role;

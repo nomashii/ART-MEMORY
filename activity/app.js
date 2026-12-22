@@ -3,6 +3,9 @@
 // 遊びは今日の一枚・お題ルーレット・線画交換・ジグソーパズル・神経衰弱・
 // スポイトクイズ・トリミング当て・絵しりとり・もしも○○だったら。
 // 背景音楽は非公開Storageの署名付きURLをループ再生（音源は公開リポジトリに置かない）。
+// 志乃の一言は詳細画面に表示する。生成はサーバー側（Edge Function）だけで行い、
+// サーバーが有効（shinoCommentEnabled）と答えた時だけ後付け生成ボタンを出す。
+// 無効な間はボタンも出ず、画面から画像が外部送信されることはない。
 // - Discord内: Embedded App SDKで認可コード取得 → Edge Functionで許可リスト照合＋データ取得
 // - Discord外 / ?mock=1 / Client ID未設定: モックデータで見た目確認（お気に入りは画面内だけで切り替え）
 import { initLineArt } from "./play-lineart.js";
@@ -58,6 +61,7 @@ let accessToken = null;
 let artworks = [];
 let favoritesOnly = false;
 let currentUser = null;
+let shinoCommentEnabled = false; // サーバー（Edge Function）のフラグ。初期値はOFF
 let masters = { authors: [], relatedWorks: [], characters: [], tags: [] };
 const pendingNew = { relatedWorks: [], characters: [], tags: [] };
 let confirmedSimilarAuthor = "";
@@ -73,7 +77,7 @@ function mockImage(label, c1, c2) {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 const MOCK = [
-  { id: "mock-1", seq: 1, title: "モック作品1", author: "作者A", registeredBy: "作者A", description: "見た目確認用のモックです。", imageUrl: mockImage("作品1", "#9b3d34", "#e8b4a0"), tags: ["オリジナル"], characters: [], relatedWorks: [], comments: [], isFavorite: true },
+  { id: "mock-1", seq: 1, title: "モック作品1", author: "作者A", registeredBy: "作者A", description: "見た目確認用のモックです。", shinoComment: "夕焼けの色を、少しずつ重ねて描かれたのですね。その丁寧さが伝わってまいります。", imageUrl: mockImage("作品1", "#9b3d34", "#e8b4a0"), tags: ["オリジナル"], characters: [], relatedWorks: [], comments: [], isFavorite: true },
   { id: "mock-2", seq: 2, title: "モック作品2", author: "作者B", registeredBy: "作者B", description: "", imageUrl: mockImage("作品2", "#3d5a80", "#a8c5e0"), tags: ["ファンアート"], characters: ["キャラクターX"], relatedWorks: ["元ネタY"], comments: [{ userName: "作者A", body: "いいね！" }], isFavorite: false },
   { id: "mock-3", seq: 3, title: "夕焼けの練習", author: "作者A", registeredBy: "作者A", description: "", imageUrl: mockImage("夕焼け", "#b98a3e", "#f2d492"), tags: ["オリジナル", "水彩"], characters: [], relatedWorks: [], comments: [], isFavorite: false },
   { id: "mock-4", seq: 4, title: "紫陽花と縁側", author: "作者B", registeredBy: "作者B", description: "", imageUrl: mockImage("紫陽花", "#7a6aa8", "#c9bfe0"), tags: ["オリジナル"], characters: [], relatedWorks: [], comments: [], isFavorite: false },
@@ -482,7 +486,7 @@ function mockRegister(payload, file) {
   const artwork = {
     id: `mock-artwork-${Date.now()}`, seq, title: payload.title, author: payload.authorName,
     registeredBy: "モック表示", description: payload.description,
-    imageUrl: URL.createObjectURL(file), tags, characters, relatedWorks, comments: [], isFavorite: false,
+    imageUrl: URL.createObjectURL(file), tags, characters, relatedWorks, comments: [], isFavorite: false, shinoComment: null,
   };
   artworks.push(artwork);
   return artwork;
@@ -555,6 +559,7 @@ document.getElementById("register-form").addEventListener("submit", async (ev) =
         throw new Error("登録結果を受け取れませんでした。サーバー側（SupabaseのEdge Function「activity-api」）が登録対応版に更新されていない可能性があります。貼り直し・再デプロイを確認し、作品一覧に増えていないことを見てから、同じ内容でもう一度登録してください。同じ内容の再送では作品は重複しません。");
       }
       artwork = data.artwork;
+      if (typeof data.shinoCommentEnabled === "boolean") shinoCommentEnabled = data.shinoCommentEnabled;
       if (isValidMasters(data.masters)) masters = data.masters;
       const existingIndex = artworks.findIndex((a) => a?.id === artwork.id);
       if (existingIndex >= 0) artworks[existingIndex] = artwork; else artworks.push(artwork);
@@ -593,7 +598,11 @@ async function showDetail(id) {
   if (accessToken) {
     try {
       const res = await fetch(config.apiBase, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accessToken, artworkId: id }) });
-      if (res.ok) a = (await res.json()).artwork || a;
+      if (res.ok) {
+        const data = await res.json();
+        a = data.artwork || a;
+        if (typeof data.shinoCommentEnabled === "boolean") shinoCommentEnabled = data.shinoCommentEnabled;
+      }
     } catch { /* 一覧のデータで表示を続ける */ }
   }
   if (!a) return;
@@ -608,10 +617,47 @@ async function showDetail(id) {
     ${a.imageUrl ? `<img src="${esc(proxiedImageUrl(a.imageUrl))}" alt="">` : ""}
     <p>作者：${esc(a.author)}／登録者：${esc(a.registeredBy || "登録者不明")}</p>
     ${a.description ? `<p>${esc(a.description)}</p>` : ""}
+    ${a.shinoComment ? `<div class="shino-comment"><h3>志乃の一言</h3><p>${esc(a.shinoComment)}</p></div>`
+      : shinoCommentEnabled ? `<div class="shino-comment"><h3>志乃の一言</h3>
+          <p class="note">まだ一言がありません。お願いすると、志乃が作品を見て短い一言を残します（作品画像がGeminiへ送られます）。</p>
+          <button id="shino-comment-generate" type="button">志乃の一言をお願いする</button>
+          <p id="shino-comment-error" class="note" hidden></p></div>` : ""}
     <p class="tags">${(a.tags || []).map((t) => `<span>${esc(t)}</span>`).join("")}</p>
     ${(a.characters || []).length ? `<p>キャラクター：${a.characters.map(esc).join("、")}</p>` : ""}
     ${(a.relatedWorks || []).length ? `<p>元ネタ：${a.relatedWorks.map(esc).join("、")}</p>` : ""}
     ${(a.comments || []).map((c) => `<div class="comment"><b>${esc(c.userName || "")}</b><br>${esc(c.body)}</div>`).join("")}`;
+    const shinoBtn = document.getElementById("shino-comment-generate");
+    if (shinoBtn) shinoBtn.addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      const errEl = document.getElementById("shino-comment-error");
+      btn.disabled = true;
+      btn.textContent = "志乃が作品を見ています…";
+      if (errEl) errEl.hidden = true;
+      try {
+        if (!accessToken) {
+          // モック表示: 外部送信せず、見た目確認用の仮の一言を画面内だけで付ける
+          a.shinoComment = "モック表示の一言です。色の重なりが、静かに目を引いてまいりますね。";
+        } else {
+          const res = await fetch(config.apiBase, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ accessToken, action: "generateShinoComment", artworkId: a.id }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (typeof data.shinoCommentEnabled === "boolean") shinoCommentEnabled = data.shinoCommentEnabled;
+          if (!res.ok || !data.shinoComment) {
+            throw new Error(data.error || "今は一言を作れませんでした。作品は無事です。時間を置いて、もう一度お試しください。");
+          }
+          a.shinoComment = data.shinoComment;
+        }
+        const inList = artworks.find((x) => x.id === a.id);
+        if (inList) inList.shinoComment = a.shinoComment;
+        renderDetail();
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = "志乃の一言をお願いする";
+        if (errEl) { errEl.textContent = e.message; errEl.hidden = false; }
+      }
+    });
     document.getElementById("favorite-toggle").addEventListener("click", async (ev) => {
       ev.currentTarget.disabled = true;
       try { await toggleFavorite(a); renderDetail(); }
@@ -1061,6 +1107,7 @@ async function init() {
   if (mock) {
     artworks = MOCK.map((a) => ({ ...a }));
     masters = JSON.parse(JSON.stringify(MOCK_MASTERS));
+    shinoCommentEnabled = true; // モックでは見た目確認のため有効表示（外部送信はしない）
     fillFilterOptions(); renderMasterOptions(); showView("home");
     statusEl.textContent = "モック表示中（Discord内では実データになります）"; statusEl.hidden = false;
     setBgmUnavailable("モック表示ではBGMは流れません");
@@ -1079,6 +1126,7 @@ async function init() {
     artworks = data.artworks || [];
     currentUser = data.user || null;
     masters = data.masters || deriveMastersFromArtworks();
+    shinoCommentEnabled = data.shinoCommentEnabled === true;
     setupBgm(data.bgmUrl || null);
     fillFilterOptions(); renderMasterOptions();
     showView("home");

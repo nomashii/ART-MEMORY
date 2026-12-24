@@ -171,7 +171,8 @@ const normalizeName = (name) => {
 
 // ===== 受信メッセージの認識（言い回しの揺れと誤爆防止） =====
 // 方針:
-// - 呼びかけは文頭の「しの／シノ／志乃／琴真志乃」
+// - 呼びかけは文頭、または「、」などの直後の文中・文末の
+//   「しの／シノ／志乃／琴真志乃」
 //   （敬称「ちゃん／さん／様」等があってもなくてもよい）＋区切り、
 //   またはbotへのメンションを必須にする。区切りは「、」のほか
 //   「〜」「～」「ー」「―」「！」などの伸ばし・記号も受け付ける
@@ -252,11 +253,58 @@ const extractShinoCommand = (content, botUserId) => {
     );
     const match = text.match(callPattern);
 
-    if (!match) {
+    if (match) {
+        return text.slice(match[0].length).trim();
+    }
+
+    // 文中・文末の呼びかけ（例：「今日は暑いね、しの？」
+    // 「おはよう、しのちゃん」「メニュー出して、しの」
+    // 「聞いて、しの、メニュー出して」）。
+    // 「、」「。」「！」「？」などの直後に名前があり、その直後が
+    // 区切り・文末・命令語の直結のどれかである場合だけ呼びかけと
+    // みなす。そのため「今日、しのさんは優しいね」
+    // 「昨日、しのと話した」のような志乃についての会話文や、
+    // 「みたらしの、…」のような語中一致では反応しない。
+    // 呼びかけを取り除き、前後の本文をつないで命令部分とする。
+    const trailingPattern = new RegExp(
+        '[、,，。．.!！?？…‥][\\s　]*' +
+        '(?:琴真[\\s　]*志乃|ことま[\\s　]*しの|コトマ[\\s　]*シノ|' +
+        '志乃|シノ|しの)' + SHINO_ELONGATION + '*' +
+        '(?:' + SHINO_HONORIFIC + SHINO_ELONGATION + '*)?' +
+        '(?:(' + SHINO_CALL_SEPARATOR + ')|$|' +
+        '(?=' + SHINO_COMMAND_STARTERS + '))'
+    );
+    const trailingMatch = text.match(trailingPattern);
+
+    if (!trailingMatch) {
         return null;
     }
 
-    return text.slice(match[0].length).trim();
+    const before = text.slice(0, trailingMatch.index).trim();
+    const after = text
+        .slice(trailingMatch.index + trailingMatch[0].length)
+        .trim();
+
+    if (!before && !after) {
+        return '';
+    }
+
+    if (after) {
+        // 「聞いて、しの、メニュー出して」のように呼びかけの後ろが
+        // 命令語で始まる場合は、後ろを命令部分として優先する。
+        if (new RegExp('^(?:' + SHINO_COMMAND_STARTERS + ')')
+            .test(after)) {
+            return after;
+        }
+        return before ? before + ' ' + after : after;
+    }
+
+    // 「元気、しの？」のように疑問符が呼びかけの後ろにある場合は、
+    // 疑問の形を保って本文に付ける。
+    const separator = trailingMatch[1] || '';
+    return /[?？]/.test(separator) && !/[?？]$/.test(before)
+        ? before + '？'
+        : before;
 };
 
 // 命令部分（引用符の外側）の表記揺れを、判定しやすい形にそろえる
@@ -2505,6 +2553,16 @@ const SHINO_FAVORITE_ADDED = [
 // 通常のコマンド判定をすべて通過した後にだけ照合するので、
 // 既存コマンドを邪魔しない。引用符内の名前は判定から除く。
 const SHINO_HIDDEN_REPLIES = [
+    {
+        // 名前だけの呼びかけ（「シノちゃん！」「志乃さん。」
+        // 「しの〜」など）。AIを使わず、短く応じる。
+        pattern: /^[\s!！?？。、,，…‥〜～ー―—–－-]*$/,
+        lines: [
+            'はい、ここにいますよ。どうなさいましたか。',
+            'ふふ、呼ばれましたね。何かお話ししましょうか。',
+            'はい。今日は、どんなお話でしょうか。'
+        ]
+    },
     {
         pattern: /お菓子|甘いもの|好きなもの|好物|スイーツ/,
         lines: [

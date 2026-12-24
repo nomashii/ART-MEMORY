@@ -8,3 +8,6 @@ uploads/
 # ライブラリ・生成物
 node_modules/
 *.log
+
+# 志乃の事前知識（個人名などを含むため公開しない）
+shino-background.txt

@@ -47,8 +47,61 @@ const {
 // AI雑談（Gemini）。キーは .env の GEMINI_API_KEY、モデルは
 // 任意で GEMINI_MODEL。未設定・失敗時は null が返り、従来の
 // 「聞き取れませんでした」＋メニューボタン案内に戻る。
-const { createShinoAiChat } = require('./shino-ai');
+const {
+    createShinoAiChat,
+    resolveContextSettings
+} = require('./shino-ai');
 const shinoAiChat = createShinoAiChat();
+
+// AI雑談の文脈として、呼びかけ直前の会話を数件だけ読む。
+// .env の SHINO_CONTEXT_ENABLED=false / SHINO_CONTEXT_MESSAGES=0 で
+// いつでもOFFにでき、その場合は従来通り呼びかけ本文だけを送る。
+// 取得に失敗しても空配列を返し、AI雑談自体は従来通り続ける。
+// 画像そのものは送らず、画像だけの投稿はその旨だけを文脈に残す。
+const fetchRecentContextMessages = async (message) => {
+    const settings = resolveContextSettings(process.env);
+
+    if (!settings.enabled ||
+        !message.channel ||
+        !message.channel.messages ||
+        typeof message.channel.messages.fetch !== 'function') {
+        return [];
+    }
+
+    try {
+        const fetched = await message.channel.messages.fetch({
+            limit: settings.limit,
+            before: message.id
+        });
+        const recent = [...fetched.values()]
+            .filter(entry => entry && !entry.system)
+            // 他のBotの発言は文脈にしない（志乃自身の返答は残す）
+            .filter(entry => !entry.author.bot ||
+                entry.author.id === message.client.user.id)
+            .sort((a, b) => a.createdTimestamp - b.createdTimestamp)
+            .map(entry => {
+                const isShino =
+                    entry.author.id === message.client.user.id;
+                const name = isShino
+                    ? '志乃'
+                    : (entry.member && entry.member.displayName) ||
+                        entry.author.displayName ||
+                        entry.author.username;
+                const text = String(entry.content || '').trim() ||
+                    (entry.attachments && entry.attachments.size > 0
+                        ? '（画像を投稿）'
+                        : '');
+
+                return { name: name, text: text };
+            })
+            .filter(entry => entry.text);
+
+        return recent;
+    } catch (error) {
+        // 文脈が読めなくても、呼びかけ本文だけで従来通り答える
+        return [];
+    }
+};
 
 
 // メッセージ・ボタン操作を1つずつ順番に処理し、
@@ -8315,9 +8368,12 @@ const keyword = extractArtworkKeyword(commandText) ||
                 await message.channel.sendTyping().catch(() => {});
             }
 
+            const recentMessages =
+                await fetchRecentContextMessages(message);
             const aiResult = await shinoAiChat(
                 userId,
-                calledCommand
+                calledCommand,
+                { recentMessages: recentMessages }
             ).catch(() => null);
 
             if (aiResult && aiResult.kind === 'operation') {

@@ -12,6 +12,10 @@ import { initLineArt } from "./play-lineart.js";
 import { initPuzzle } from "./play-puzzle.js";
 import { initMemory } from "./play-memory.js";
 import { initPaletteQuiz, initCropQuiz, initShiritori, initWhatIf, shiritoriOk, shiritoriEnds } from "./play-extra.js";
+// 志乃の立ち絵: 5枚（表情違い）から開くたびにランダムに1枚選び、全画面で同じ絵を使う。
+// 選ばれた1枚だけ読み込むので、残り4枚の通信は発生しない。
+const shinoStanding = `./assets/shino-${1 + Math.floor(Math.random() * 5)}.svg`;
+document.querySelectorAll("[data-shino-standing]").forEach((el) => { el.src = shinoStanding; });
 const config = window.ART_MEMORY_CONFIG || {};
 const statusEl = document.getElementById("status");
 const controlsEl = document.getElementById("controls");

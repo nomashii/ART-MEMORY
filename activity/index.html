@@ -19,8 +19,8 @@
   <section id="view-home" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
-        <!-- 志乃の立ち絵: 透過PNGができたら下の div を <img class="shino-img" src="./shino.png" alt="琴真志乃"> に差し替える -->
-        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <!-- 志乃の立ち絵: 5枚からランダムに1枚を app.js が選んで全画面に同じ絵を表示する -->
+        <img class="shino-img" data-shino-standing alt="琴真志乃">
         <p class="speech" id="home-comment"></p>
       </div>
       <div class="content-area">
@@ -37,7 +37,7 @@
   <section id="view-register" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
-        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <img class="shino-img" data-shino-standing alt="琴真志乃">
         <p class="speech" id="register-comment">どのような作品を登録なされますか？</p>
       </div>
       <div class="content-area">
@@ -106,7 +106,7 @@
   <section id="view-browse" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
-        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <img class="shino-img" data-shino-standing alt="琴真志乃">
         <p class="speech">どちらを閲覧しますか？</p>
       </div>
       <div class="content-area">
@@ -136,7 +136,7 @@
   <section id="detail" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
-        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <img class="shino-img" data-shino-standing alt="琴真志乃">
         <p class="speech" id="detail-comment"></p>
       </div>
       <div class="content-area">
@@ -150,7 +150,7 @@
   <section id="view-play" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
-        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <img class="shino-img" data-shino-standing alt="琴真志乃">
         <p class="speech play-speech" id="play-comment">今日は、どんな遊びにいたしましょうか。</p>
       </div>
       <div class="content-area">
@@ -174,7 +174,7 @@
   <section id="view-play-daily" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
-        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <img class="shino-img" data-shino-standing alt="琴真志乃">
         <p class="speech play-speech" id="daily-comment">今日の一枚です。描かれた方を当ててみてくださいね。</p>
       </div>
       <div class="content-area">
@@ -195,7 +195,7 @@
   <section id="view-play-roulette" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
-        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <img class="shino-img" data-shino-standing alt="琴真志乃">
         <p class="speech play-speech" id="roulette-comment">お題を引いて、描くきっかけにいたしましょう。</p>
       </div>
       <div class="content-area">
@@ -252,7 +252,7 @@
   <section id="view-play-lineart" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
-        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <img class="shino-img" data-shino-standing alt="琴真志乃">
         <p class="speech play-speech" id="lineart-comment">線画をお預かりします。塗ってみたいものはございますか？</p>
       </div>
       <div class="content-area">
@@ -270,7 +270,7 @@
   <section id="view-play-puzzle" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
-        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <img class="shino-img" data-shino-standing alt="琴真志乃">
         <p class="speech play-speech" id="puzzle-comment">好きな作品を選んで、ゆっくり組み立てましょう。</p>
       </div>
       <div class="content-area">
@@ -287,7 +287,7 @@
   <section id="view-play-memory" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
-        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <img class="shino-img" data-shino-standing alt="琴真志乃">
         <p class="speech play-speech" id="memory-comment">作品の場所を、覚えていらっしゃいますか？</p>
       </div>
       <div class="content-area">
@@ -304,7 +304,7 @@
   <section id="view-play-palette" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
-        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <img class="shino-img" data-shino-standing alt="琴真志乃">
         <p class="speech play-speech" id="palette-comment">色だけを見て、作品を思い出せますか？</p>
       </div>
       <div class="content-area">
@@ -318,7 +318,7 @@
   <section id="view-play-crop" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
-        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <img class="shino-img" data-shino-standing alt="琴真志乃">
         <p class="speech play-speech" id="crop-comment">ごく一部だけお見せします。</p>
       </div>
       <div class="content-area">
@@ -332,7 +332,7 @@
   <section id="view-play-shiritori" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
-        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <img class="shino-img" data-shino-standing alt="琴真志乃">
         <p class="speech play-speech" id="shiritori-comment">絵しりとりです。ゆっくり続けていきましょう。</p>
       </div>
       <div class="content-area">
@@ -346,7 +346,7 @@
   <section id="view-play-whatif" class="view" hidden>
     <div class="stage">
       <div class="shino-area">
-        <div class="shino-placeholder" role="img" aria-label="琴真志乃（仮置き）"><span>志乃</span><small>立ち絵は仮置きです</small></div>
+        <img class="shino-img" data-shino-standing alt="琴真志乃">
         <p class="speech play-speech" id="whatif-comment">もしも、の姿を想像してみましょう。</p>
       </div>
       <div class="content-area">

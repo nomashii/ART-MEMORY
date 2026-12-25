@@ -218,7 +218,13 @@ async function generateShinoComment(input: {
 }): Promise<string | null> {
   if (!shinoCommentEnabled()) return null;
   const apiKey = Deno.env.get("GEMINI_API_KEY") || "";
-  if (!apiKey || !SHINO_IMAGE_TYPES.has(input.imageType) || !input.imageBase64) return null;
+  if (!apiKey) {
+    // Bot側の .env とは別に、SupabaseのSecretsへ GEMINI_API_KEY が必要。
+    // 値は出さず、不足していることだけログに残す。
+    console.error("shino comment: GEMINI_API_KEY secret is not set in Supabase");
+    return null;
+  }
+  if (!SHINO_IMAGE_TYPES.has(input.imageType) || !input.imageBase64) return null;
   const meta = [
     `題名: ${input.title}`,
     `作者: ${input.author}`,
@@ -242,15 +248,28 @@ async function generateShinoComment(input: {
               { inline_data: { mime_type: input.imageType, data: input.imageBase64 } },
             ],
           }],
-          generationConfig: { maxOutputTokens: 256, temperature: 0.7 },
+          generationConfig: { maxOutputTokens: 1024, temperature: 0.7 },
         }),
       });
-    if (!res.ok) return null; // 無料枠切れ（429）・モデル名違いなども登録は止めない
+    if (!res.ok) {
+      // 無料枠切れ（429）・モデル名違い（404）・キー不正（400/403）など。
+      // 本文やキーは出さず、ステータスとモデル名だけログに残して切り分けられるようにする。
+      console.error(`shino comment: Gemini API error HTTP ${res.status} model=${geminiModel()}`);
+      return null;
+    }
     const data = await res.json().catch(() => null);
     const parts = data?.candidates?.[0]?.content?.parts;
-    if (!Array.isArray(parts)) return null;
-    return cleanShinoComment(parts.map((part: any) => part?.text || "").join(""));
-  } catch {
+    if (!Array.isArray(parts)) {
+      console.error(`shino comment: empty Gemini response finishReason=${data?.candidates?.[0]?.finishReason || "unknown"}`);
+      return null;
+    }
+    const comment = cleanShinoComment(parts.map((part: any) => part?.text || "").join(""));
+    if (!comment) {
+      console.error(`shino comment: blank Gemini text finishReason=${data?.candidates?.[0]?.finishReason || "unknown"}`);
+    }
+    return comment;
+  } catch (e) {
+    console.error(`shino comment: Gemini request failed (${e instanceof Error ? e.name : "error"})`);
     return null; // タイムアウト・通信失敗でも登録は止めない
   } finally {
     clearTimeout(timer);

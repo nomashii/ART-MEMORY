@@ -3,7 +3,8 @@
 // 遊びは今日の一枚・お題ルーレット・線画交換・ジグソーパズル・神経衰弱・
 // スポイトクイズ・トリミング当て・絵しりとり・もしも○○だったら。
 // 背景音楽は非公開Storageの署名付きURLをループ再生（音源は公開リポジトリに置かない）。
-// 志乃の一言は詳細画面に表示する。生成はサーバー側（Edge Function）だけで行い、
+// 志乃の一言は詳細画面の吹き出しに表示する。保存済みの一言を毎回そのまま使い、
+// 無い・読み込めない時はデフォルトの吹き出し文を表示する。生成はサーバー側だけで行い、
 // サーバーが有効（shinoCommentEnabled）と答えた時だけ後付け生成ボタンを出す。
 // 無効な間はボタンも出ず、画面から画像が外部送信されることはない。
 // - Discord内: Embedded App SDKで認可コード取得 → Edge Functionで許可リスト照合＋データ取得
@@ -611,17 +612,20 @@ async function showDetail(id) {
   }
   if (!a) return;
   showView("detail");
-  document.getElementById("detail-comment").textContent = a.description
-    ? "この作品のことも、作った方のことも、きちんと覚えておりますよ。"
-    : "大切に預かっている作品です。ゆっくりご覧くださいね。";
   const renderDetail = () => {
+    // 吹き出し: 一度決まった一言（保存済み）を以降も同じ文で出す。
+    // 一言が無い・読み込めなかった時はデフォルト文に戻す。
+    document.getElementById("detail-comment").textContent =
+      (typeof a.shinoComment === "string" && a.shinoComment.trim())
+        ? a.shinoComment
+        : "この作品のことも、作った方のことも、きちんと覚えておりますよ。";
     detailBody.innerHTML = `
     <h2>${esc(a.seq)}. ${esc(a.title)}</h2>
     <button id="favorite-toggle" type="button">${a.isFavorite ? "⭐ お気に入りから外す" : "☆ お気に入りに追加"}</button>
     ${a.imageUrl ? `<img src="${esc(proxiedImageUrl(a.imageUrl))}" alt="">` : ""}
     <p>作者：${esc(a.author)}／登録者：${esc(a.registeredBy || "登録者不明")}</p>
     ${a.description ? `<p>${esc(a.description)}</p>` : ""}
-    ${a.shinoComment ? `<div class="shino-comment"><h3>志乃の一言</h3><p>${esc(a.shinoComment)}</p></div>`
+    ${a.shinoComment ? ""
       : shinoCommentEnabled ? `<div class="shino-comment"><h3>志乃の一言</h3>
           <p class="note">まだ一言がありません。お願いすると、志乃が作品を見て短い一言を残します（作品画像がGeminiへ送られます）。</p>
           <button id="shino-comment-generate" type="button">志乃の一言をお願いする</button>

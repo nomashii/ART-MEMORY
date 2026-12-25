@@ -182,6 +182,17 @@ function geminiModel() {
   // URLにそのまま入れるため、モデル名らしい文字だけを許可する
   return /^[A-Za-z0-9._-]+$/.test(model) ? model : "gemini-3.5-flash";
 }
+// 画像付き生成は20秒では足りず AbortError で打ち切られることがあったため、
+// 最大60秒まで待つ（画面側にタイムアウトは無く、生成中表示のまま待てる）。
+const SHINO_GEMINI_TIMEOUT_MS = 60000;
+// 一言は短文なので、思考量を抑えて応答を速くする。
+// Gemini 3系以降は thinkingLevel、2.5系は thinkingBudget で指定する。
+// どちらでもないモデル名の場合は指定せず、従来通りの挙動にする。
+function shinoThinkingConfig(model: string) {
+  if (/^gemini-[3-9]/.test(model)) return { thinkingLevel: "low" };
+  if (/^gemini-2\.5-/.test(model)) return { thinkingBudget: 512 };
+  return undefined;
+}
 // Geminiの画像入力で受け付ける形式（GIFは対象外。その場合は生成せず登録だけ進める）
 const SHINO_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 const SHINO_SYSTEM_PROMPT = [
@@ -230,11 +241,15 @@ async function generateShinoComment(input: {
     `作者: ${input.author}`,
     input.description ? `紹介文: ${String(input.description).slice(0, 500)}` : "",
   ].filter(Boolean).join("\n");
+  const model = geminiModel();
+  const imageKB = Math.round((input.imageBase64.length * 3 / 4) / 1024);
+  const startedAt = Date.now();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
+  const timer = setTimeout(() => controller.abort(), SHINO_GEMINI_TIMEOUT_MS);
   try {
+    const thinkingConfig = shinoThinkingConfig(model);
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel()}:generateContent`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
@@ -248,28 +263,35 @@ async function generateShinoComment(input: {
               { inline_data: { mime_type: input.imageType, data: input.imageBase64 } },
             ],
           }],
-          generationConfig: { maxOutputTokens: 1024, temperature: 0.7 },
+          generationConfig: {
+            maxOutputTokens: 1024, temperature: 0.7,
+            ...(thinkingConfig ? { thinkingConfig } : {}),
+          },
         }),
       });
     if (!res.ok) {
       // 無料枠切れ（429）・モデル名違い（404）・キー不正（400/403）など。
       // 本文やキーは出さず、ステータスとモデル名だけログに残して切り分けられるようにする。
-      console.error(`shino comment: Gemini API error HTTP ${res.status} model=${geminiModel()}`);
+      console.error(`shino comment: Gemini API error HTTP ${res.status} model=${model} elapsedMs=${Date.now() - startedAt} imageKB=${imageKB}`);
       return null;
     }
     const data = await res.json().catch(() => null);
     const parts = data?.candidates?.[0]?.content?.parts;
     if (!Array.isArray(parts)) {
-      console.error(`shino comment: empty Gemini response finishReason=${data?.candidates?.[0]?.finishReason || "unknown"}`);
+      console.error(`shino comment: empty Gemini response finishReason=${data?.candidates?.[0]?.finishReason || "unknown"} elapsedMs=${Date.now() - startedAt} imageKB=${imageKB}`);
       return null;
     }
     const comment = cleanShinoComment(parts.map((part: any) => part?.text || "").join(""));
     if (!comment) {
-      console.error(`shino comment: blank Gemini text finishReason=${data?.candidates?.[0]?.finishReason || "unknown"}`);
+      console.error(`shino comment: blank Gemini text finishReason=${data?.candidates?.[0]?.finishReason || "unknown"} elapsedMs=${Date.now() - startedAt} imageKB=${imageKB}`);
+    } else {
+      console.log(`shino comment: generated model=${model} elapsedMs=${Date.now() - startedAt} imageKB=${imageKB}`);
     }
     return comment;
   } catch (e) {
-    console.error(`shino comment: Gemini request failed (${e instanceof Error ? e.name : "error"})`);
+    // AbortError はこちらのタイムアウト（60秒）で打ち切った場合。
+    // 経過時間と画像サイズを残し、次に失敗しても切り分けられるようにする。
+    console.error(`shino comment: Gemini request failed (${e instanceof Error ? e.name : "error"}) model=${model} elapsedMs=${Date.now() - startedAt} imageKB=${imageKB} timeoutMs=${SHINO_GEMINI_TIMEOUT_MS}`);
     return null; // タイムアウト・通信失敗でも登録は止めない
   } finally {
     clearTimeout(timer);

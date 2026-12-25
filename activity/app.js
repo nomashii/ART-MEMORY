@@ -639,7 +639,7 @@ async function showDetail(id) {
       const btn = ev.currentTarget;
       const errEl = document.getElementById("shino-comment-error");
       btn.disabled = true;
-      btn.textContent = "志乃が作品を見ています…";
+      btn.textContent = "志乃が作品を見ています…（最大1分ほどかかることがあります）";
       if (errEl) errEl.hidden = true;
       try {
         if (!accessToken) {

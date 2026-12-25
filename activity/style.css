@@ -12,13 +12,14 @@ main{padding:10px 22px 40px;max-width:1280px;margin:0 auto}
 .status{color:var(--muted);text-align:center}
 .view[hidden]{display:none}
 /* 配置: 左に大きな志乃、右にコンテンツ（全画面共通） */
-.stage{display:grid;grid-template-columns:minmax(360px,440px) minmax(0,1fr);gap:28px;align-items:start}
+.stage{display:grid;grid-template-columns:minmax(380px,470px) minmax(0,1fr);gap:24px;align-items:start}
 .shino-area{position:sticky;top:12px;display:flex;flex-direction:column;align-items:flex-start}
 .shino-placeholder{width:min(270px,72%);height:min(66vh,580px);min-height:420px;border:2px dashed rgba(93,66,48,.55);border-radius:150px 150px 18px 18px;background:linear-gradient(rgba(247,240,221,.92),rgba(239,227,200,.92));display:grid;place-content:center;text-align:center;gap:8px}
 .shino-placeholder span{font-size:44px;letter-spacing:.3em;text-indent:.3em}
 .shino-placeholder small{color:var(--muted);font-size:12px}
-.shino-img{width:min(290px,76%);height:min(70vh,620px);min-height:420px;object-fit:contain;object-position:bottom left}
-.speech{position:absolute;z-index:2;top:42px;left:185px;width:min(250px,58%);margin:0;background:var(--paper);border:1px solid #d8c69c;border-radius:16px;padding:14px 16px;line-height:1.8;box-shadow:0 4px 14px rgba(60,40,20,.15)}
+/* 立ち絵は足元が切れるくらい大きく。元絵611x1280に対し表示枠を横に広い比率にし、cover＋上寄せで下（足元）を切り取る */
+.shino-img{width:min(450px,100%);aspect-ratio:611/1060;height:auto;max-height:92vh;object-fit:cover;object-position:top left}
+.speech{position:absolute;z-index:2;top:42px;left:225px;width:min(250px,58%);margin:0;background:var(--paper);border:1px solid #d8c69c;border-radius:16px;padding:14px 16px;line-height:1.8;box-shadow:0 4px 14px rgba(60,40,20,.15)}
 .speech::before{content:"";position:absolute;left:-9px;bottom:26px;border:9px solid transparent;border-right-color:var(--paper);border-left:0}
 .content-area{min-width:0;padding-top:8px}
 .scroll-menu{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
@@ -61,17 +62,17 @@ img{max-width:100%}
 .stage{grid-template-columns:minmax(280px,330px) minmax(0,1fr);gap:16px}
 .shino-placeholder{height:min(52vh,420px);min-height:300px}
 .shino-placeholder span{font-size:32px}
-.shino-img{height:min(56vh,440px);min-height:300px}
-.speech{top:30px;left:132px;width:min(195px,60%);padding:10px 12px}
+.shino-img{max-height:78vh}
+.speech{top:30px;left:170px;width:min(195px,60%);padding:10px 12px}
 .scroll-menu{gap:10px}
 .scroll span{font-size:19px}
 }
 @media(max-width:560px){
 .stage{grid-template-columns:1fr;gap:14px}
-.shino-area{position:relative;top:auto;flex-direction:row;align-items:flex-end;min-height:230px}
+.shino-area{position:relative;top:auto;flex-direction:row;align-items:flex-end;min-height:360px}
 .shino-placeholder{flex:0 0 150px;width:150px;height:230px;min-height:230px;border-radius:80px 80px 14px 14px}
 .shino-placeholder span{font-size:28px}
-.shino-img{flex:0 0 170px;width:170px;height:260px;min-height:260px}
+.shino-img{flex:0 0 215px;width:215px;height:auto;max-height:none}
 .speech{position:relative;top:auto;left:auto;margin:0 0 34px -18px;width:auto;flex:1}
 .scroll-menu{grid-template-columns:repeat(3,1fr);gap:10px}
 .scroll{min-height:190px;padding:18px 6px 28px}

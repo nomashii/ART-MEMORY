@@ -21,3 +21,7 @@ npm install
 .env ファイルを作成し、DISCORD_TOKEN=（Botのトークン） を記入
 node index.js
 ※ 登録データと画像はリポジトリに含まれていません。
+
+常時稼働（Railway）
+パソコンを開いていない間もBotが返答できるよう、Railwayへ置く手順を
+RAILWAY_SETUP.md にまとめています。

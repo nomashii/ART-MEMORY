@@ -1,0 +1,12 @@
+# RailwayでBotを常時稼働させるための設定。
+# 秘密情報はここに書かず、RailwayのVariablesへ登録する。
+# 手順は RAILWAY_SETUP.md を参照。
+
+[build]
+builder = "RAILPACK"
+
+[deploy]
+# WebサーバーではなくDiscordへ常時接続するBotなので、ポート公開は不要。
+startCommand = "node index.js"
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10
